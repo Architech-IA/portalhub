@@ -9,6 +9,7 @@ pub mod metricas;
 pub mod estado_vivo;
 pub mod pruebas_aceptacion;
 pub mod fuentes;
+pub mod reuniones_proyecto;
 pub mod impacto;
 pub mod operacion;
 pub mod conocimiento;
@@ -87,6 +88,7 @@ pub fn router() -> Router<AppState> {
         .merge(estado_vivo::router())
         .merge(pruebas_aceptacion::router())
         .merge(fuentes::router())
+        .merge(reuniones_proyecto::router())
         .merge(impacto::router())
         .merge(operacion::router())
         .merge(conocimiento::router())

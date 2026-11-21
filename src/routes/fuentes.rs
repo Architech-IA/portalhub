@@ -307,7 +307,7 @@ pub(crate) fn texto_de_reunion(m: &Value, acciones: &[Value]) -> String {
 }
 
 /// ¿Puede esta persona leer esa reunión? (Administración, quien la creó o quien está entre los asistentes.)
-fn puede_ver_reunion(sesion: &Session, m: &Value) -> bool {
+pub(crate) fn puede_ver_reunion(sesion: &Session, m: &Value) -> bool {
     if es_admin(sesion) {
         return true;
     }
