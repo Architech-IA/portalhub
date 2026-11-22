@@ -19,7 +19,7 @@ fn propuestas_de(p: Option<&Value>) -> Vec<String> {
 }
 
 const CAMPOS: &str = r#"jsonb_build_object('id', id, 'titulo', titulo, 'contenido', contenido, 'version', version, 'propuesta', propuesta, 'propuestaPor', "propuestaPor",
-    'propuestaEn', "propuestaEn", 'actualizadoPor', "actualizadoPor", 'updatedAt', "updatedAt")"#;
+    'propuestaEn', "propuestaEn", 'actualizadoPor', "actualizadoPor", 'updatedAt', "updatedAt", 'plantilla', plantilla, 'tipoPlantilla', "tipoPlantilla")"#;
 
 async fn requerido(st: &AppState, id: &str, fase: &str, clave: &str) -> Result<Value, ApiError> {
     let plantilla = fetch_text_opt(&st.pool, r#"SELECT plantilla FROM "ProyectoFase" WHERE "solucionId" = $1"#, &[B::T(id.into())])
@@ -435,6 +435,29 @@ pub(super) async fn decidir(State(st): State<AppState>, o: Opcional, Path((id, f
     Ok(Json(f))
 }
 
+/// Configura la plantilla del documento: si lleva la marca y de qué tipo es (documento, propuesta, acta o briefing).
+pub(super) async fn configurar(State(st): State<AppState>, o: Opcional, Path((id, fase, clave)): Path<(String, String, String)>, Json(c): Json<Value>) -> ApiResult<Json<Value>> {
+    usuario(&o)?;
+    requerido(&st, &id, &fase, &clave).await?;
+    let plantilla = c["plantilla"].as_bool().unwrap_or(true);
+    let tipo = c["tipo"].as_str().unwrap_or("documento");
+    if !["documento", "propuesta", "acta", "briefing"].contains(&tipo) {
+        return Err(ApiError::bad_request("tipo debe ser documento, propuesta, acta o briefing"));
+    }
+    let n = exec(
+        &st.pool,
+        r#"UPDATE "ProyectoDocumento" SET plantilla = ($4 = 'true'), "tipoPlantilla" = $5 WHERE "solucionId" = $1 AND "faseClave" = $2 AND "entregableClave" = $3"#,
+        &[B::T(id.clone()), B::T(fase.clone()), B::T(clave.clone()), B::T(plantilla.to_string()), B::T(tipo.to_string())],
+    )
+    .await?;
+    if n == 0 {
+        return Err(ApiError::bad_request("Guarda el documento una vez antes de configurar su plantilla"));
+    }
+    let mut f = fila_de(&st, &id, &fase, &clave).await?.ok_or_else(|| no_encontrado("Documento"))?;
+    f["existe"] = json!(true);
+    Ok(Json(f))
+}
+
 pub(super) async fn exportar(State(st): State<AppState>, o: Opcional, Path((id, fase, clave)): Path<(String, String, String)>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Response> {
     usuario(&o)?;
     let r = requerido(&st, &id, &fase, &clave).await?;
@@ -451,7 +474,7 @@ pub(super) async fn exportar(State(st): State<AppState>, o: Opcional, Path((id, 
             let d = ofimatica::documento_de(&md_a_json(&titulo, &md)).ok_or_else(|| ApiError::bad_request("El documento no tiene contenido que exportar"))?;
             match formato {
                 "html" => (ofimatica::html(&d, &HashMap::new()).into_bytes(), "text/html; charset=utf-8", "html"),
-                "docx" => (ofimatica::docx(&d, &HashMap::new()).map_err(ApiError::internal)?, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"),
+                "docx" => (ofimatica::docx_marca(&d, &HashMap::new(), f["plantilla"].as_bool().unwrap_or(true)).map_err(ApiError::internal)?, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"),
                 _ => match super::generados::servicio_web(&st, "/pdf", json!({ "html": ofimatica::html(&d, &HashMap::new()) })).await {
                     Ok(b) => (b, "application/pdf", "pdf"),
                     Err(_) => (ofimatica::pdf(&d), "application/pdf", "pdf"),

@@ -515,6 +515,11 @@ fn leyenda(t: &str) -> String {
 
 /// `imagenes`: PNG de cada diagrama (`d-<sección>-<n>`) y de cada captura (`c-<nombre>`). Lo que falte se omite.
 pub fn docx(d: &Documento, imagenes: &HashMap<String, Vec<u8>>) -> Result<Vec<u8>, String> {
+    docx_marca(d, imagenes, true)
+}
+
+/// `marca`: con la marca de ArchiTechIA (curva, logo y pie con página) o sin encabezado ni pie.
+pub fn docx_marca(d: &Documento, imagenes: &HashMap<String, Vec<u8>>, marca: bool) -> Result<Vec<u8>, String> {
     let mut cuerpo = titulo_documento(&d.titulo);
     let mut medios: Vec<Vec<u8>> = vec![];
     let mut poner = |clave: &str, medios: &mut Vec<Vec<u8>>| -> Option<String> {
@@ -550,14 +555,18 @@ pub fn docx(d: &Documento, imagenes: &HashMap<String, Vec<u8>>) -> Result<Vec<u8
             }
         }
     }
-    let mut rels = String::from(r#"<Relationship Id="rIdEst" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdEnc" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/><Relationship Id="rIdPie" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>"#);
+    let sect = if marca { r#"<w:headerReference w:type="default" r:id="rIdEnc"/><w:footerReference w:type="default" r:id="rIdPie"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="2100" w:right="1077" w:bottom="1300" w:left="1077" w:header="400" w:footer="500" w:gutter="0"/>"# } else { r#"<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1077" w:bottom="1134" w:left="1077" w:header="708" w:footer="708" w:gutter="0"/>"# };
+    let mut rels = String::from(r#"<Relationship Id="rIdEst" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#);
+    if marca {
+        rels.push_str(r#"<Relationship Id="rIdEnc" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/><Relationship Id="rIdPie" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>"#);
+    }
     for i in 1..=medios.len() {
         rels.push_str(&format!(r#"<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/imagen{i}.png"/>"#));
     }
     let mut partes = vec![
         parte(
             "[Content_Types].xml",
-            format!(r#"{CABECERA_XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>"#),
+            format!(r#"{CABECERA_XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>{}</Types>"#, if marca { r#"<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>"# } else { "" }),
         ),
         parte(
             "_rels/.rels",
@@ -566,15 +575,17 @@ pub fn docx(d: &Documento, imagenes: &HashMap<String, Vec<u8>>) -> Result<Vec<u8
         parte("word/_rels/document.xml.rels", format!(r#"{CABECERA_XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rels}</Relationships>"#)),
         parte(
             "word/document.xml",
-            format!(r#"{CABECERA_XML}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>{cuerpo}<w:sectPr><w:headerReference w:type="default" r:id="rIdEnc"/><w:footerReference w:type="default" r:id="rIdPie"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="2100" w:right="1077" w:bottom="1300" w:left="1077" w:header="400" w:footer="500" w:gutter="0"/></w:sectPr></w:body></w:document>"#),
+            format!(r#"{CABECERA_XML}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>{cuerpo}<w:sectPr>{sect}</w:sectPr></w:body></w:document>"#),
         ),
     ];
     partes.push(parte("word/styles.xml", estilos_xml()));
+    if marca {
     partes.push(parte("word/header1.xml", encabezado_xml()));
     partes.push(parte("word/footer1.xml", pie_xml()));
     partes.push(parte("word/_rels/header1.xml.rels", format!(r#"{CABECERA_XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdCurva" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/marca_curva.png"/><Relationship Id="rIdLogo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/marca_logo.png"/></Relationships>"#)));
     partes.push(("word/media/marca_curva.png".into(), CURVA_PNG.to_vec()));
     partes.push(("word/media/marca_logo.png".into(), LOGO_PNG.to_vec()));
+    }
     for (i, m) in medios.into_iter().enumerate() {
         partes.push((format!("word/media/imagen{}.png", i + 1), m));
     }

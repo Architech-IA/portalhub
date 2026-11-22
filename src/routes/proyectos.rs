@@ -60,6 +60,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/proyectos/{id}/entregables/{fase}/{clave}/archivo", post(generados::subir))
         .route("/api/proyectos/{id}/documentos", get(documentos::listar))
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}", get(documentos::obtener).put(documentos::guardar))
+        .route("/api/proyectos/{id}/documentos/{fase}/{clave}/config", axum::routing::put(documentos::configurar))
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}/versiones", get(documentos::versiones))
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}/versiones/{n}", get(documentos::version))
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}/restaurar", post(documentos::restaurar))
