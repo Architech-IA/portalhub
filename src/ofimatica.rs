@@ -464,17 +464,14 @@ fn estilos_xml() -> String {
 
 /// Encabezado: la curva naranja detrás del texto, arriba a la izquierda de la página, y el logo a la derecha.
 fn encabezado_xml() -> String {
-    let (cw, ch) = dim_png(CURVA_PNG).unwrap_or((656, 435));
-    let cx: u64 = 2_052_000; // ≈ 5,7 cm
-    let cy = cx * ch as u64 / cw.max(1) as u64;
-    let (lw, lh) = dim_png(LOGO_PNG).unwrap_or((1168, 360));
-    let lx: u64 = 1_440_000; // 4 cm
-    let ly = lx * lh as u64 / lw.max(1) as u64;
-    let img = |rid: &str, nombre: &str| {
-        format!(r#"<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="{nombre}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{{cx}}" cy="{{cy}}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>"#)
+    // Medidas del Word de la plantilla: la curva se estira a 6,6 × 2 cm y el logo mide 3,3 × 1 cm.
+    let (cx, cy): (u64, u64) = (2_370_455, 717_550);
+    let (lx, ly): (u64, u64) = (1_174_115, 361_950);
+    let img = |rid: &str, nombre: &str, efecto: &str| {
+        format!(r#"<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="{nombre}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}">{efecto}</a:blip><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{{cx}}" cy="{{cy}}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>"#)
     };
-    let curva = img("rIdCurva", "curva.png").replace("{cx}", &cx.to_string()).replace("{cy}", &cy.to_string());
-    let logo = img("rIdLogo", "logo.png").replace("{cx}", &lx.to_string()).replace("{cy}", &ly.to_string());
+    let curva = img("rIdCurva", "curva.png", r#"<a:alphaModFix amt="50000"/>"#).replace("{cx}", &cx.to_string()).replace("{cy}", &cy.to_string());
+    let logo = img("rIdLogo", "logo.png", "").replace("{cx}", &lx.to_string()).replace("{cy}", &ly.to_string());
     format!(
         r#"{CABECERA_XML}<w:hdr {NS_DOC}><w:p><w:pPr><w:jc w:val="right"/><w:spacing w:before="120" w:after="0"/></w:pPr><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="0" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="{cx}" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="9001" name="Curva"/><wp:cNvGraphicFramePr/>{curva}</wp:anchor></w:drawing></w:r><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{lx}" cy="{ly}"/><wp:docPr id="9002" name="Logo"/><wp:cNvGraphicFramePr/>{logo}</wp:inline></w:drawing></w:r></w:p></w:hdr>"#
     )
