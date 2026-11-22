@@ -349,6 +349,13 @@ pub fn html_de_svg(svg: &str) -> String {
 }
 
 // ── Word ────────────────────────────────────────────────────────────────────────────────────
+// ── Marca ArchiTechIA en los Word exportados (curva y logo en el encabezado, número de página en el pie, Poppins, naranja y azul marino) ──
+const NARANJA: &str = "E84B1A";
+const MARINO: &str = "1B2845";
+const DURAZNO: &str = "FDEFE8";
+const CURVA_PNG: &[u8] = include_bytes!("../assets/marca/curva.png");
+const LOGO_PNG: &[u8] = include_bytes!("../assets/marca/logo.png");
+
 fn parrafo(t: &str, negrita: bool, medio_punto: u32, antes: u32) -> String {
     format!(
         r#"<w:p><w:pPr><w:spacing w:before="{antes}" w:after="120"/></w:pPr><w:r><w:rPr>{}<w:sz w:val="{medio_punto}"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
@@ -357,49 +364,127 @@ fn parrafo(t: &str, negrita: bool, medio_punto: u32, antes: u32) -> String {
     )
 }
 
-fn punto(t: &str) -> String {
+/// Título del documento: grande, en negrita y azul marino.
+fn titulo_documento(t: &str) -> String {
     format!(
-        r#"<w:p><w:pPr><w:ind w:left="360" w:hanging="220"/><w:spacing w:after="60"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">• {}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="240"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="{MARINO}"/><w:sz w:val="44"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
         esc(t)
     )
 }
 
-fn celda(t: &str, cabecera: bool, ancho: u32) -> String {
+/// Separa un número inicial del título («2.1 Estado» → «2.1», «Estado»).
+fn dividir_numero(t: &str) -> (String, String) {
+    let t = t.trim();
+    let mut fin = 0;
+    for (k, c) in t.char_indices() {
+        if c.is_ascii_digit() || c == '.' {
+            fin = k + c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if fin > 0 && t[fin..].starts_with(|c: char| c.is_whitespace() || c == ')') {
+        (t[..fin].trim_end_matches('.').to_string(), t[fin..].trim_start_matches(|c: char| c == ')' || c.is_whitespace()).to_string())
+    } else {
+        (String::new(), t.to_string())
+    }
+}
+
+/// Título de sección: número en naranja y texto en azul marino y mayúsculas; los «2.1» van en naranja y más pequeños.
+fn titulo_seccion(t: &str) -> String {
+    let (num, txt) = dividir_numero(t);
+    let sub = num.contains('.');
+    let (tam, color_txt) = if sub { (26, NARANJA) } else { (34, MARINO) };
+    let mut x = format!(r#"<w:p><w:pPr><w:keepNext/><w:spacing w:before="{}" w:after="100"/></w:pPr>"#, if sub { 200 } else { 320 });
+    if !num.is_empty() {
+        x.push_str(&format!(r#"<w:r><w:rPr><w:b/><w:color w:val="{NARANJA}"/><w:sz w:val="{tam}"/></w:rPr><w:t xml:space="preserve">{} </w:t></w:r>"#, esc(&num)));
+    }
+    x.push_str(&format!(r#"<w:r><w:rPr><w:b/><w:caps/><w:color w:val="{color_txt}"/><w:sz w:val="{tam}"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#, esc(&txt)));
+    x
+}
+
+fn punto(t: &str) -> String {
     format!(
-        r#"<w:tc><w:tcPr><w:tcW w:w="{ancho}" w:type="dxa"/>{}</w:tcPr><w:p><w:pPr><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>{}<w:sz w:val="19"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p></w:tc>"#,
-        if cabecera { r#"<w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/>"# } else { "" },
-        if cabecera { "<w:b/>" } else { "" },
+        r#"<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="420"/></w:tabs><w:ind w:left="420" w:hanging="300"/><w:spacing w:after="80"/></w:pPr><w:r><w:rPr><w:color w:val="{NARANJA}"/><w:sz w:val="18"/></w:rPr><w:t>●</w:t></w:r><w:r><w:tab/></w:r><w:r><w:rPr><w:sz w:val="21"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
+        esc(t)
+    )
+}
+
+fn celda(t: &str, cabecera: bool, ancho: u32, par: bool) -> String {
+    let relleno = if cabecera {
+        format!(r#"<w:shd w:val="clear" w:color="auto" w:fill="{NARANJA}"/>"#)
+    } else if par {
+        format!(r#"<w:shd w:val="clear" w:color="auto" w:fill="{DURAZNO}"/>"#)
+    } else {
+        String::new()
+    };
+    format!(
+        r#"<w:tc><w:tcPr><w:tcW w:w="{ancho}" w:type="dxa"/>{relleno}</w:tcPr><w:p><w:pPr><w:spacing w:before="60" w:after="60"/></w:pPr><w:r><w:rPr>{}<w:sz w:val="19"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p></w:tc>"#,
+        if cabecera { r#"<w:b/><w:color w:val="FFFFFF"/>"# } else { "" },
         esc(t)
     )
 }
 
 fn tabla_xml(t: &Tabla) -> String {
     let n = t.columnas.len().max(1) as u32;
-    let ancho = 9400 / n;
-    let borde = |l: &str| format!(r#"<w:{l} w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>"#);
+    let ancho = 9750 / n;
+    let borde = |l: &str| format!(r#"<w:{l} w:val="single" w:sz="4" w:space="0" w:color="F4C7B3"/>"#);
     let mut x = String::new();
     if !t.titulo.is_empty() {
-        x.push_str(&parrafo(&t.titulo, true, 22, 120));
+        x.push_str(&format!(r#"<w:p><w:pPr><w:keepNext/><w:spacing w:before="160" w:after="80"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="{NARANJA}"/><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#, esc(&t.titulo)));
     }
-    x.push_str(&format!(r#"<w:tbl><w:tblPr><w:tblW w:w="9400" w:type="dxa"/><w:tblBorders>{}{}{}{}{}{}</w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>"#, borde("top"), borde("left"), borde("bottom"), borde("right"), borde("insideH"), borde("insideV")));
+    x.push_str(&format!(r#"<w:tbl><w:tblPr><w:tblW w:w="9750" w:type="dxa"/><w:tblBorders>{}{}{}{}{}{}</w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>"#, borde("top"), borde("left"), borde("bottom"), borde("right"), borde("insideH"), borde("insideV")));
     for _ in 0..n {
         x.push_str(&format!(r#"<w:gridCol w:w="{ancho}"/>"#));
     }
     x.push_str("</w:tblGrid><w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>");
     for c in &t.columnas {
-        x.push_str(&celda(c, true, ancho));
+        x.push_str(&celda(c, true, ancho, false));
     }
     x.push_str("</w:tr>");
-    for f in &t.filas {
+    for (k, f) in t.filas.iter().enumerate() {
         x.push_str("<w:tr><w:trPr><w:cantSplit/></w:trPr>");
         for i in 0..t.columnas.len() {
-            x.push_str(&celda(f.get(i).map(String::as_str).unwrap_or(""), false, ancho));
+            x.push_str(&celda(f.get(i).map(String::as_str).unwrap_or(""), false, ancho, k % 2 == 1));
         }
         x.push_str("</w:tr>");
     }
     x.push_str("</w:tbl>");
     x.push_str(r#"<w:p><w:pPr><w:spacing w:after="60"/></w:pPr></w:p>"#);
     x
+}
+
+const NS_DOC: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing""#;
+
+fn estilos_xml() -> String {
+    format!(
+        r#"{CABECERA_XML}<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Poppins" w:hAnsi="Poppins" w:eastAsia="Poppins" w:cs="Poppins"/><w:color w:val="1A1A1A"/><w:sz w:val="21"/><w:szCs w:val="21"/><w:lang w:val="es-CO"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="300" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style></w:styles>"#
+    )
+}
+
+/// Encabezado: la curva naranja detrás del texto, arriba a la izquierda de la página, y el logo a la derecha.
+fn encabezado_xml() -> String {
+    let (cw, ch) = dim_png(CURVA_PNG).unwrap_or((656, 435));
+    let cx: u64 = 2_052_000; // ≈ 5,7 cm
+    let cy = cx * ch as u64 / cw.max(1) as u64;
+    let (lw, lh) = dim_png(LOGO_PNG).unwrap_or((1168, 360));
+    let lx: u64 = 1_440_000; // 4 cm
+    let ly = lx * lh as u64 / lw.max(1) as u64;
+    let img = |rid: &str, nombre: &str| {
+        format!(r#"<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="{nombre}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{{cx}}" cy="{{cy}}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>"#)
+    };
+    let curva = img("rIdCurva", "curva.png").replace("{cx}", &cx.to_string()).replace("{cy}", &cy.to_string());
+    let logo = img("rIdLogo", "logo.png").replace("{cx}", &lx.to_string()).replace("{cy}", &ly.to_string());
+    format!(
+        r#"{CABECERA_XML}<w:hdr {NS_DOC}><w:p><w:pPr><w:jc w:val="right"/><w:spacing w:before="120" w:after="0"/></w:pPr><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="0" behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="{cx}" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="9001" name="Curva"/><wp:cNvGraphicFramePr/>{curva}</wp:anchor></w:drawing></w:r><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{lx}" cy="{ly}"/><wp:docPr id="9002" name="Logo"/><wp:cNvGraphicFramePr/>{logo}</wp:inline></w:drawing></w:r></w:p></w:hdr>"#
+    )
+}
+
+/// Pie: línea naranja y número de página centrado.
+fn pie_xml() -> String {
+    format!(
+        r#"{CABECERA_XML}<w:ftr {NS_DOC}><w:p><w:pPr><w:pBdr><w:top w:val="single" w:sz="8" w:space="6" w:color="F9A67E"/></w:pBdr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:color w:val="{NARANJA}"/><w:sz w:val="20"/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:rPr><w:color w:val="{NARANJA}"/><w:sz w:val="20"/></w:rPr><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:rPr><w:color w:val="{NARANJA}"/><w:sz w:val="20"/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:rPr><w:color w:val="{NARANJA}"/><w:sz w:val="20"/></w:rPr><w:t>1</w:t></w:r><w:r><w:rPr><w:color w:val="{NARANJA}"/><w:sz w:val="20"/></w:rPr><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>"#
+    )
 }
 
 /// Ancho y alto de un PNG (de su cabecera).
@@ -430,7 +515,7 @@ fn leyenda(t: &str) -> String {
 
 /// `imagenes`: PNG de cada diagrama (`d-<sección>-<n>`) y de cada captura (`c-<nombre>`). Lo que falte se omite.
 pub fn docx(d: &Documento, imagenes: &HashMap<String, Vec<u8>>) -> Result<Vec<u8>, String> {
-    let mut cuerpo = parrafo(&d.titulo, true, 40, 0);
+    let mut cuerpo = titulo_documento(&d.titulo);
     let mut medios: Vec<Vec<u8>> = vec![];
     let mut poner = |clave: &str, medios: &mut Vec<Vec<u8>>| -> Option<String> {
         let b = imagenes.get(clave)?;
@@ -441,7 +526,7 @@ pub fn docx(d: &Documento, imagenes: &HashMap<String, Vec<u8>>) -> Result<Vec<u8
     };
     for (si, s) in d.secciones.iter().enumerate() {
         if !s.titulo.is_empty() {
-            cuerpo.push_str(&parrafo(&s.titulo, true, 28, 240));
+            cuerpo.push_str(&titulo_seccion(&s.titulo));
         }
         for p in &s.parrafos {
             cuerpo.push_str(&parrafo(p, false, 22, 0));
@@ -465,14 +550,14 @@ pub fn docx(d: &Documento, imagenes: &HashMap<String, Vec<u8>>) -> Result<Vec<u8
             }
         }
     }
-    let mut rels = String::new();
+    let mut rels = String::from(r#"<Relationship Id="rIdEst" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdEnc" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/><Relationship Id="rIdPie" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>"#);
     for i in 1..=medios.len() {
         rels.push_str(&format!(r#"<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/imagen{i}.png"/>"#));
     }
     let mut partes = vec![
         parte(
             "[Content_Types].xml",
-            format!(r#"{CABECERA_XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#),
+            format!(r#"{CABECERA_XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>"#),
         ),
         parte(
             "_rels/.rels",
@@ -481,9 +566,15 @@ pub fn docx(d: &Documento, imagenes: &HashMap<String, Vec<u8>>) -> Result<Vec<u8
         parte("word/_rels/document.xml.rels", format!(r#"{CABECERA_XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rels}</Relationships>"#)),
         parte(
             "word/document.xml",
-            format!(r#"{CABECERA_XML}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>{cuerpo}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>"#),
+            format!(r#"{CABECERA_XML}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>{cuerpo}<w:sectPr><w:headerReference w:type="default" r:id="rIdEnc"/><w:footerReference w:type="default" r:id="rIdPie"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="2100" w:right="1077" w:bottom="1300" w:left="1077" w:header="400" w:footer="500" w:gutter="0"/></w:sectPr></w:body></w:document>"#),
         ),
     ];
+    partes.push(parte("word/styles.xml", estilos_xml()));
+    partes.push(parte("word/header1.xml", encabezado_xml()));
+    partes.push(parte("word/footer1.xml", pie_xml()));
+    partes.push(parte("word/_rels/header1.xml.rels", format!(r#"{CABECERA_XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdCurva" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/marca_curva.png"/><Relationship Id="rIdLogo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/marca_logo.png"/></Relationships>"#)));
+    partes.push(("word/media/marca_curva.png".into(), CURVA_PNG.to_vec()));
+    partes.push(("word/media/marca_logo.png".into(), LOGO_PNG.to_vec()));
     for (i, m) in medios.into_iter().enumerate() {
         partes.push((format!("word/media/imagen{}.png", i + 1), m));
     }
