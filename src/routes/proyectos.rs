@@ -625,6 +625,8 @@ async fn construir_fuente(st: &AppState, clave: &str, c: &Ctx<'_>) -> Result<(St
             }
         }
         "lead" => {
+            // Las notas de las fases ya no entran al contexto del asistente: lo que importa vive en los documentos de cada fase.
+            const NOTAS_EN_CONTEXTO: bool = false;
             let Some(lead_id) = g("leadId") else { return Ok((String::new(), None, None)) };
             let d = fetch_json_opt(
                 &st.pool,
@@ -661,7 +663,7 @@ async fn construir_fuente(st: &AppState, clave: &str, c: &Ctx<'_>) -> Result<(St
             if let Some(sc) = lead["scope"].as_str().filter(|x| !x.is_empty()) {
                 l.push(format!("Alcance: {}", corta(&html_a_texto_plano(sc), 600)));
             }
-            if !notas.is_empty() {
+            if NOTAS_EN_CONTEXTO && !notas.is_empty() {
                 l.push(format!("Notas de las fases del lead:\n{notas}"));
             }
             (l.join("\n"), lead["updatedAt"].as_str().map(String::from), None)
