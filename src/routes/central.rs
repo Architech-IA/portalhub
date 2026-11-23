@@ -70,19 +70,33 @@ SELECT COALESCE(jsonb_agg(to_jsonb(x) ORDER BY x.desde ASC), '[]'::jsonb) FROM (
     SELECT 'entregable', e.id, e.titulo, 'Archivo por revisar: ' || e.nombre, e."entregableClave", e."solucionId", s.nombre, e."createdAt"
       FROM "ProyectoEntregableArchivo" e JOIN "Solucion" s ON s.id = e."solucionId" WHERE e.estado = 'BORRADOR'
     UNION ALL
+    SELECT 'memoria', p.id, 'Cambios propuestos a la memoria del proyecto', COALESCE(p."resumenCambios", ''), 'memoria', p."solucionId", s.nombre, p."createdAt"
+      FROM "ProyectoMemoriaPropuesta" p JOIN "Solucion" s ON s.id = p."solucionId" WHERE p.estado = 'PENDIENTE'
+    UNION ALL
     SELECT 'alerta', l.id, l.titulo, l.detalle, l.tipo, l."solucionId", s.nombre, l."creadaEn"
       FROM "ProyectoAlerta" l JOIN "Solucion" s ON s.id = l."solucionId" WHERE l.estado = 'ABIERTA'
   ) u ORDER BY desde ASC LIMIT 40) x"#;
 
-/// Sesiones de proyecto con actividad en los últimos 3 días (sin las bitácoras). «generando» = hay una respuesta en curso (y no es una vieja que quedó colgada).
+/// Sesiones de proyecto con actividad en los últimos 3 días (sin las bitácoras). «generando» = hay una respuesta en curso (y no es una vieja que quedó colgada);
+/// «atascada» = la última respuesta lleva más de 15 minutos en GENERANDO; «conError» = la última respuesta terminó en ERROR (con su mensaje). Las que fallan salen primero.
 const SQL_SESIONES: &str = r#"
-SELECT COALESCE(jsonb_agg(to_jsonb(x) ORDER BY x.ultima DESC), '[]'::jsonb) FROM (
+SELECT COALESCE(jsonb_agg(to_jsonb(x) ORDER BY x."conError" DESC, x.atascada DESC, x.ultima DESC), '[]'::jsonb) FROM (
   SELECT se.id, se.titulo, se.tipo, se."solucionId", s.nombre AS solucion, MAX(m."createdAt") AS ultima,
          COALESCE(BOOL_OR(m.estado = 'GENERANDO' AND m."updatedAt" > NOW() - interval '15 minutes'), false) AS generando,
-         (SELECT mm.rol FROM "ProyectoMensaje" mm WHERE mm."sesionId" = se.id ORDER BY mm.orden DESC LIMIT 1) AS "ultimoRol"
+         COALESCE(BOOL_OR(m.estado = 'GENERANDO' AND m."updatedAt" <= NOW() - interval '15 minutes'
+                          AND m.orden = (SELECT MAX(o.orden) FROM "ProyectoMensaje" o WHERE o."sesionId" = se.id)), false) AS atascada,
+         (SELECT mm.rol FROM "ProyectoMensaje" mm WHERE mm."sesionId" = se.id ORDER BY mm.orden DESC LIMIT 1) AS "ultimoRol",
+         COALESCE((SELECT mm.estado = 'ERROR' FROM "ProyectoMensaje" mm WHERE mm."sesionId" = se.id ORDER BY mm.orden DESC LIMIT 1), false) AS "conError",
+         (SELECT left(mm.error, 160) FROM "ProyectoMensaje" mm WHERE mm."sesionId" = se.id AND mm.estado = 'ERROR' ORDER BY mm.orden DESC LIMIT 1) AS "mensajeError"
     FROM "ProyectoSesion" se JOIN "Solucion" s ON s.id = se."solucionId" JOIN "ProyectoMensaje" m ON m."sesionId" = se.id
    WHERE se.estado = 'ACTIVA' AND se.tipo <> 'BITACORA' AND m."createdAt" >= NOW() - interval '3 days'
-   GROUP BY se.id, s.nombre ORDER BY ultima DESC LIMIT 10) x"#;
+   GROUP BY se.id, s.nombre ORDER BY "conError" DESC, ultima DESC LIMIT 14) x"#;
+
+/// Lo que un agente quiere decir o hacer y su nivel de autonomía lo retiene hasta que una persona lo apruebe (la bandeja completa vive en Agentes).
+const SQL_APROB_AGENTES: &str = r#"
+SELECT COALESCE(jsonb_agg(to_jsonb(x) ORDER BY x.desde ASC), '[]'::jsonb) FROM (
+  SELECT d.id, d."agenteSlug" AS agente, d.accion, left(d.decision, 160) AS decision, h.canal, d."creadoEn" AS desde
+    FROM "GwDecision" d LEFT JOIN "GwHilo" h ON h.id = d."hiloId" WHERE d.estado = 'PENDIENTE_APROBACION' ORDER BY d."creadoEn" LIMIT 20) x"#;
 
 /// Tokens gastados en lo que va del mes: sesiones de proyecto y ejecutor de tareas.
 const SQL_GASTO_MES: &str = r#"
@@ -164,6 +178,7 @@ async fn resumen(State(st): State<AppState>, se: Session) -> ApiResult<Json<Valu
     let antiguos = fetch_json(&st.pool, SQL_ANTIGUOS, &[]).await?;
     let esperan = fetch_json(&st.pool, SQL_ESPERAN, &[]).await?;
     let sesiones = fetch_json(&st.pool, SQL_SESIONES, &[]).await?;
+    let aprob_agentes = fetch_json(&st.pool, SQL_APROB_AGENTES, &[]).await?;
     let gasto_mes = fetch_json(&st.pool, SQL_GASTO_MES, &[]).await?;
 
     // Cola del Harness: si no contesta, se dice (los workers que sacan de esa cola dependen de ella).
@@ -185,6 +200,8 @@ async fn resumen(State(st): State<AppState>, se: Session) -> ApiResult<Json<Valu
             "sinMotor": sin_motor.as_array().map(|a| a.len()).unwrap_or(0),
             "corriendo": corriendo.as_array().map(|a| a.len()).unwrap_or(0),
             "problemas": problemas.as_array().map(|a| a.len()).unwrap_or(0) + atascadas.as_array().map(|a| a.len()).unwrap_or(0),
+            "erroresSesion": sesiones.as_array().map(|a| a.iter().filter(|s| s["conError"] == true || s["atascada"] == true).count()).unwrap_or(0),
+            "aprobacionesAgentes": aprob_agentes.as_array().map(|a| a.len()).unwrap_or(0),
         },
         "porNaturaleza": {
             "COMERCIAL": { "proyectos": cartera.iter().filter(|p| p["naturaleza"] == "COMERCIAL").count(), "enCurso": cartera.iter().filter(|p| p["naturaleza"] == "COMERCIAL" && p["estadoMotor"] == "EN_CURSO").count() },
@@ -195,6 +212,7 @@ async fn resumen(State(st): State<AppState>, se: Session) -> ApiResult<Json<Valu
         "aprobaciones": aprobaciones,
         "esperan": esperan,
         "sesiones": sesiones,
+        "aprobacionesAgentes": aprob_agentes,
         "gastoMes": gasto_mes,
         "ejecucion": { "corriendo": corriendo, "problemas": problemas, "antiguos": antiguos, "atascadas": atascadas, "atascadaHoras": ATASCADA_HORAS, "harness": harness },
         "costo": costo,
