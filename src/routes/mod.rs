@@ -30,6 +30,7 @@ pub mod dashboard;
 pub mod ejecutor;
 pub mod fases;
 pub mod plantillas;
+pub mod plantillas_doc;
 pub mod ficha;
 pub mod notas;
 pub mod gestion;
@@ -96,6 +97,7 @@ pub fn router() -> Router<AppState> {
         .merge(ejecutor::router())
         .merge(fases::router())
         .merge(plantillas::router())
+        .merge(plantillas_doc::router())
         .merge(tipos::router())
         .merge(ficha::router())
         .merge(notas::router())

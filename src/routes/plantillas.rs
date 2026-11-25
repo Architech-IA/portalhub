@@ -321,7 +321,23 @@ fn limpiar_fase(f: &Value, a: &Value, comercial: bool, aprobadores: &[String]) -
             } else {
                 formato_automatico(&tipo)
             };
-            out.push(json!({ "clave": c, "titulo": texto(&r["titulo"], 3, 200, &format!("{donde}: título"))?, "ayuda": ayuda, "formato": formato, "verifica": verifica }));
+            let estructura = r["estructura"].as_str().map(str::trim).unwrap_or_default();
+            if estructura.chars().count() > 6000 {
+                return Err(format!("{donde}: la estructura del documento admite hasta 6000 caracteres"));
+            }
+            let mut item = json!({ "clave": c, "titulo": texto(&r["titulo"], 3, 200, &format!("{donde}: título"))?, "ayuda": ayuda, "formato": formato, "verifica": verifica });
+            if tipo == "documento_fase" && !estructura.is_empty() {
+                item["estructura"] = json!(estructura);
+            }
+            // Plantilla del catálogo (PlantillaDocumento) que usa este entregable; tiene prioridad sobre la estructura propia.
+            let plantilla_doc = r["plantillaDoc"].as_str().map(str::trim).unwrap_or_default();
+            if plantilla_doc.chars().count() > 60 {
+                return Err(format!("{donde}: el identificador de la plantilla de documento es demasiado largo"));
+            }
+            if tipo == "documento_fase" && !plantilla_doc.is_empty() {
+                item["plantillaDoc"] = json!(plantilla_doc);
+            }
+            out.push(item);
         }
         o.insert("requeridos".into(), Value::Array(out));
     }

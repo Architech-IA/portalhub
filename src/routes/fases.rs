@@ -352,7 +352,7 @@ fn evaluar_requerido(r: &Value, lead_status: &str, ctx: &Value, fase: &str) -> V
     let m = &ctx["manuales"][fase][clave];
     let es_manual = !matches!(tipo, "nota_lead" | "reunion_lead" | "documento" | "documento_fase" | "arquitectura" | "propuesta" | "tareas" | "despliegue" | "lead_registrado" | "ficha_cliente" | "ficha_contacto");
     json!({
-        "clave": clave, "titulo": r["titulo"], "ayuda": r["ayuda"], "tipo": tipo, "formato": r["formato"].as_str().unwrap_or_else(|| super::plantillas::formato_automatico(tipo)), "ok": ok, "detalle": detalle, "manual": es_manual, "artefacto": artefacto,
+        "clave": clave, "titulo": r["titulo"], "ayuda": r["ayuda"], "estructura": r["estructura"], "tipo": tipo, "formato": r["formato"].as_str().unwrap_or_else(|| super::plantillas::formato_automatico(tipo)), "ok": ok, "detalle": detalle, "manual": es_manual, "artefacto": artefacto,
         "evidencia": if es_manual { m["evidencia"].clone() } else { Value::Null }, "por": if es_manual { m["por"].clone() } else { Value::Null }, "en": if es_manual { m["en"].clone() } else { Value::Null },
     })
 }

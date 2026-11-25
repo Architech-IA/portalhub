@@ -21,6 +21,15 @@ fn propuestas_de(p: Option<&Value>) -> Vec<String> {
 const CAMPOS: &str = r#"jsonb_build_object('id', id, 'titulo', titulo, 'contenido', contenido, 'version', version, 'propuesta', propuesta, 'propuestaPor', "propuestaPor",
     'propuestaEn', "propuestaEn", 'actualizadoPor', "actualizadoPor", 'updatedAt', "updatedAt", 'plantilla', plantilla, 'tipoPlantilla', "tipoPlantilla")"#;
 
+/// Guía del documento: lo que debe contener y, si la plantilla define una estructura, esa estructura como obligatoria.
+fn guia_documento(r: &Value) -> String {
+    let ayuda = r["ayuda"].as_str().unwrap_or("").to_string();
+    match r["estructura"].as_str().map(str::trim).filter(|e| !e.is_empty()) {
+        Some(e) => format!("{ayuda}\n\nESTRUCTURA OBLIGATORIA (plantilla del documento): respeta exactamente estos títulos, su orden y las tablas con sus columnas. Rellena cada apartado solo con lo que conste en el contexto; si una sección no tiene datos, escribe «Por confirmar». No agregues, quites ni renombres secciones.\n{e}"),
+        None => ayuda,
+    }
+}
+
 async fn requerido(st: &AppState, id: &str, fase: &str, clave: &str) -> Result<Value, ApiError> {
     let plantilla = fetch_text_opt(&st.pool, r#"SELECT plantilla FROM "ProyectoFase" WHERE "solucionId" = $1"#, &[B::T(id.into())])
         .await?
@@ -31,6 +40,20 @@ async fn requerido(st: &AppState, id: &str, fase: &str, clave: &str) -> Result<V
         .ok_or_else(|| ApiError::bad_request("Ese entregable no existe en esa fase"))?;
     if r["verifica"]["tipo"] != "documento_fase" {
         return Err(ApiError::bad_request("Este entregable no es un documento del portal"));
+    }
+    // La estructura sale de la plantilla del catálogo (o, si no hay, de la propia del entregable) con las variables llenas.
+    let mut r = r;
+    let mut estructura = r["estructura"].as_str().map(str::to_string);
+    if let Some(pid) = r["plantillaDoc"].as_str() {
+        if let Some((e, v)) = crate::routes::plantillas_doc::estructura_de(st, pid).await {
+            estructura = Some(e);
+            r["plantillaVersion"] = json!(v);
+        }
+    }
+    if let Some(e) = estructura.filter(|e| !e.trim().is_empty()) {
+        let proyecto = fetch_text_opt(&st.pool, r#"SELECT nombre FROM "Solucion" WHERE id = $1"#, &[B::T(id.into())]).await?.unwrap_or_default();
+        let hoy = crate::routes::plantillas_doc::hoy_texto(st).await;
+        r["estructura"] = json!(crate::routes::plantillas_doc::sustituir(&e, &proyecto, &hoy));
     }
     Ok(r)
 }
@@ -106,7 +129,7 @@ pub(super) async fn obtener(State(st): State<AppState>, o: Opcional, Path((id, f
             f["existe"] = json!(true);
             f
         }
-        None => json!({ "existe": false, "titulo": r["titulo"], "contenido": "", "version": 0, "propuesta": null }),
+        None => json!({ "existe": false, "titulo": r["titulo"], "contenido": "", "version": 0, "propuesta": null, "estructura": r["estructura"] }),
     }))
 }
 
@@ -167,7 +190,7 @@ pub(super) async fn generar(State(st): State<AppState>, o: Opcional, Path((id, s
     let se = sesion_visible(&st, &id, &sid, &u).await?.ok_or_else(|| no_encontrado("Sesión"))?;
     let fase = se["faseClave"].as_str().ok_or_else(|| ApiError::bad_request("Esta sesión no está ligada a una fase del proyecto"))?.to_string();
     let r = requerido(&st, &id, &fase, &clave).await?;
-    let (titulo, ayuda) = (r["titulo"].as_str().unwrap_or("Documento").to_string(), r["ayuda"].as_str().unwrap_or("").to_string());
+    let (titulo, ayuda) = (r["titulo"].as_str().unwrap_or("Documento").to_string(), guia_documento(&r));
     let msgs = mensajes_listos(&st, &sid).await?;
     let mut conversacion = String::new();
     for m in msgs.iter().rev() {
@@ -249,7 +272,7 @@ pub(super) async fn dejar_propuesta(st: &AppState, id: &str, fase: &str, clave: 
 pub(super) async fn seccion_ia(State(st): State<AppState>, o: Opcional, Path((id, fase, clave)): Path<(String, String, String)>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let u = usuario(&o)?;
     let r = requerido(&st, &id, &fase, &clave).await?;
-    let (titulo, ayuda) = (r["titulo"].as_str().unwrap_or("Documento").to_string(), r["ayuda"].as_str().unwrap_or("").to_string());
+    let (titulo, ayuda) = (r["titulo"].as_str().unwrap_or("Documento").to_string(), guia_documento(&r));
     let mejorar = body["modo"].as_str() == Some("mejorar");
     let preguntar = body["modo"].as_str() == Some("preguntar");
     let regenerar = body["modo"].as_str() == Some("regenerar");
@@ -303,7 +326,7 @@ pub(super) async fn seccion_ia(State(st): State<AppState>, o: Opcional, Path((id
 {comunes}
 
 Reglas:
-1. Escribe {ambito} desde cero usando SOLO el contexto del proyecto y lo que el documento debe contener. No conoces ninguna versión anterior: decide tú la estructura más útil para ese propósito y para esta oportunidad, y no rellenes apartados que no tengan datos.
+1. Escribe {ambito} desde cero usando SOLO el contexto del proyecto y lo que el documento debe contener. No conoces ninguna versión anterior. Si el documento define una ESTRUCTURA OBLIGATORIA, úsala tal cual; si no la define, decide tú la estructura más útil para ese propósito y para esta oportunidad, y no rellenes apartados que no tengan datos.
 2. No inventes datos, cifras, nombres ni fechas. Lo que el contexto no diga, márcalo «Por confirmar».
 3. NO hagas preguntas: devuelve directamente el contenido, aunque haya datos por confirmar.
 4. "cambios" resume en 1 o 2 frases qué cambió respecto a la versión anterior.
