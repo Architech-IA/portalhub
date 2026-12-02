@@ -222,7 +222,7 @@ pub async fn crear_repositorio_para_solucion(st: &AppState, solucion_id: &str, n
 }
 
 /// El campo `Solucion.repositorio` puede traer la URL completa de GitHub: se queda solo con el nombre.
-fn nombre_de_repo(valor: &str) -> String {
+pub(super) fn nombre_de_repo(valor: &str) -> String {
     static R: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)github\.com[:/]+([^/]+)/([^/.]+?)(?:\.git)?/?$").expect("re"));
     R.captures(valor).and_then(|c| c.get(2)).map(|m| m.as_str().to_string()).unwrap_or_else(|| valor.to_string())
 }

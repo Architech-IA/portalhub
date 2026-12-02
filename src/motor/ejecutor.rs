@@ -554,6 +554,20 @@ pub async fn despachar(st: &AppState, tarea: &str, guia_extra: Option<&str>) -> 
         }
     }
 
+    // Mapa de código: solo para agentes que trabajan sobre un repositorio y solo del repositorio que tiene mapa.
+    // (Sin sprint y sin repositorio propio no hay repo_path, y no se agrega.)
+    if agente.estrategia == "CODE" && repo_path.is_some() {
+        let consulta = format!("{}\n{}", sg(&t, "title"), so(&t, "description").unwrap_or_default());
+        match super::mapa::para_tarea(st, so(&t, "solucionId").as_deref(), &consulta).await {
+            Ok(Some(bloque)) => {
+                emitir_traza(st, tarea, Some(&exec_id), "info", &format!("mapa de código añadido al contexto — {} caracteres", bloque.chars().count())).await;
+                usuario.push_str(&format!("\n\n{bloque}"));
+            }
+            Ok(None) => {}
+            Err(e) => emitir_traza(st, tarea, Some(&exec_id), "info", &format!("mapa de código no disponible, la tarea sigue sin él: {e}")).await,
+        }
+    }
+
     let agente_slug = so(&perfil, "slug").filter(|x| !x.is_empty()).unwrap_or_else(|| agente.nombre.to_lowercase());
     let prioridad_cola = match so(&t, "solucionId") {
         Some(sid) => fetch_text_opt(&st.pool, r#"SELECT tipo FROM "Solucion" WHERE id = $1"#, &[B::T(sid)]).await.ok().flatten().map(|tp| prioridad_por_tipo(&tp)).unwrap_or("MEDIUM"),

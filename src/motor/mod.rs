@@ -13,6 +13,7 @@ pub mod ejecutor;
 pub mod grafo;
 pub mod infra;
 pub mod lead;
+pub mod mapa;
 pub mod repo;
 pub mod pruebas;
 pub mod diseno_ui;
@@ -293,7 +294,13 @@ async fn investigar(st: AppState, task_id: String, tipo: &'static str) -> Respon
         Err(e) => return json_err(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     let exec_id = uuid_v4();
-    let usuario = prompt_usuario(&t, sprint.as_ref());
+    let mut usuario = prompt_usuario(&t, sprint.as_ref());
+    let consulta = format!("{}\n{}", texto(&t, "title").unwrap_or_default(), texto(&t, "description").unwrap_or_default());
+    match mapa::para_tarea(&st, texto(&t, "solucionId").as_deref(), &consulta).await {
+        Ok(Some(bloque)) => usuario.push_str(&format!("\n\n{bloque}")),
+        Ok(None) => {}
+        Err(e) => tracing::warn!("[MAPA] sin contexto del mapa para {task_id} (no bloqueante): {e}"),
+    }
     if let Err(e) = exec(&st.pool, &format!(r#"INSERT INTO "{tabla}" (id, "taskId", "execId", status, "createdAt", "updatedAt") VALUES ($1, $2, $3, 'RUNNING', NOW(), NOW())"#), &[B::T(uuid_v4()), B::T(task_id.clone()), B::T(exec_id.clone())]).await {
         return json_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
     }
