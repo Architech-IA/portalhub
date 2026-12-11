@@ -155,8 +155,9 @@ impl FromRequestParts<AppState> for Session {
         let claims = descifrar_token(&token, &state.cfg.nextauth_secret).ok_or_else(ApiError::unauthorized)?;
 
         let id = {
-            let sub = texto(&claims, "sub");
-            if sub.is_empty() { texto(&claims, "id") } else { sub }
+            // `id` es el id del portal; con Google/Zoho `sub` es el id del proveedor (rompía la FK de userId).
+            let id = texto(&claims, "id");
+            if id.is_empty() { texto(&claims, "sub") } else { id }
         };
         if id.is_empty() {
             return Err(ApiError::unauthorized());
