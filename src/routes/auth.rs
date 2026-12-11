@@ -253,6 +253,7 @@ async fn proveedores() -> Response {
         &[],
         json!({
             "google": { "id": "google", "name": "Google", "type": "oauth", "signinUrl": format!("{b}/api/auth/signin/google"), "callbackUrl": format!("{b}/api/auth/callback/google") },
+"zoho": { "id": "zoho", "name": "Zoho", "type": "oauth", "signinUrl": format!("{b}/api/auth/signin/zoho"), "callbackUrl": format!("{b}/api/auth/callback/zoho") },
             "credentials": { "id": "credentials", "name": "credentials", "type": "credentials", "signinUrl": format!("{b}/api/auth/signin/credentials"), "callbackUrl": format!("{b}/api/auth/callback/credentials") },
         }),
     )
@@ -411,7 +412,8 @@ fn error_credenciales(json_modo: bool, cookies: &[String]) -> Response {
 }
 
 // ── Google OAuth ─────────────────────────────────────────────────────────────────────────────
-const SCOPE_GOOGLE: &str = "openid email profile https://www.googleapis.com/auth/calendar.events";
+const SCOPE_INGRESO: &str = "openid email profile";
+const SCOPE_CALENDARIO: &str = "openid email profile https://www.googleapis.com/auth/calendar.events";
 
 async fn ingresar(State(st): State<AppState>, Path(proveedor): Path<String>, cab: HeaderMap, Form(cuerpo): Form<HashMap<String, String>>) -> Response {
     let json_modo = es_json(&cuerpo);
@@ -419,6 +421,9 @@ async fn ingresar(State(st): State<AppState>, Path(proveedor): Path<String>, cab
     let mut cookies: Vec<String> = nueva.into_iter().collect();
     if !verificado {
         return salida(json_modo, &format!("{}/api/auth/signin?csrf=true", url_base()), &cookies);
+    }
+    if proveedor == "zoho" {
+        return ingresar_zoho(&st, &cab, &cuerpo, json_modo, cookies);
     }
     if proveedor != "google" {
         return redirigir(&format!("{}/login", url_base()), &cookies);
@@ -430,13 +435,16 @@ async fn ingresar(State(st): State<AppState>, Path(proveedor): Path<String>, cab
     let estado = aleatorio_b64(32);
     let verificador = aleatorio_b64(32);
     let desafio = URL_SAFE_NO_PAD.encode(Sha256::digest(verificador.as_bytes()));
+    // El calendario solo se pide al conectarlo desde el perfil; para entrar bastan los permisos básicos.
+    let calendario = callback.contains("/profile");
     let url = format!(
-        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&scope={}&response_type=code&redirect_uri={}&state={}&code_challenge={}&code_challenge_method=S256&access_type=offline&prompt=consent",
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&scope={}&response_type=code&redirect_uri={}&state={}&code_challenge={}&code_challenge_method=S256&{}",
         codificar(&cliente),
-        codificar(SCOPE_GOOGLE),
+        codificar(if calendario { SCOPE_CALENDARIO } else { SCOPE_INGRESO }),
         codificar(&format!("{}/api/auth/callback/google", url_base())),
         codificar(&estado),
-        codificar(&desafio)
+        codificar(&desafio),
+        if calendario { "access_type=offline&prompt=consent" } else { "prompt=select_account" }
     );
     cookies.push(set_cookie(&nombre_callback(), &callback, Some(900)));
     if let Some(j) = cifrar_token(&json!({ "value": estado }), &st.cfg.nextauth_secret, 900) {
@@ -451,6 +459,9 @@ async fn ingresar(State(st): State<AppState>, Path(proveedor): Path<String>, cab
 async fn callback_get(State(st): State<AppState>, Path(proveedor): Path<String>, cab: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
     let limpiar = vec![borrar_cookie(&nombre_state()), borrar_cookie(&nombre_pkce())];
     let falla = |codigo: &str| redirigir(&format!("{}/login?error={codigo}", url_base()), &limpiar);
+    if proveedor == "zoho" {
+        return callback_zoho(&st, &cab, &q).await;
+    }
     if proveedor != "google" {
         return falla("Callback");
     }
@@ -502,52 +513,57 @@ async fn callback_get(State(st): State<AppState>, Path(proveedor): Path<String>,
     let imagen = perfil["picture"].as_str().map(String::from);
     let refresco = tokens["refresh_token"].as_str().map(String::from);
     let expira = tokens["expires_in"].as_i64().map(|e| ahora() + e);
+    let con_calendario = tokens["scope"].as_str().map(|s| s.contains("calendar")).unwrap_or(false);
 
-    // Callback `signIn`: vincula los tokens de Google al usuario (o lo crea como PARTNER).
-    let existe = crate::util::fetch_text_opt(&st.pool, r#"SELECT id FROM "User" WHERE email = $1"#, &[B::T(correo.clone())]).await.ok().flatten();
-    let r: Result<(), String> = async {
-        if existe.is_some() {
-            exec(
-                &st.pool,
-                r#"UPDATE "User" SET "googleAccessToken" = $2, "googleRefreshToken" = $3, "googleTokenExpiry" = CASE WHEN $4::float8 IS NULL THEN NULL ELSE to_timestamp($4::float8) AT TIME ZONE 'UTC' END, "updatedAt" = NOW() WHERE email = $1"#,
-                &[B::T(correo.clone()), B::T(acceso.clone()), B::OT(refresco.clone()), B::OF(expira.map(|e| e as f64))],
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-        } else {
-            let clave_azar = format!("{}{}", aleatorio_b64(8), ahora());
-            let hash = tokio::task::spawn_blocking(move || bcrypt::hash(clave_azar, 12)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
-            exec(
-                &st.pool,
-                r#"INSERT INTO "User" (id, name, email, password, role, avatar, "googleAccessToken", "googleRefreshToken", "googleTokenExpiry", "createdAt", "updatedAt")
-                   VALUES ($1, $2, $3, $4, 'PARTNER', $5, $6, $7, CASE WHEN $8::float8 IS NULL THEN NULL ELSE to_timestamp($8::float8) AT TIME ZONE 'UTC' END, NOW(), NOW())"#,
-                &[
-                    B::T(new_id()),
-                    B::T(nombre.clone().unwrap_or_else(|| correo.split('@').next().unwrap_or("").to_string())),
-                    B::T(correo.clone()),
-                    B::T(hash),
-                    B::OT(imagen.clone()),
-                    B::T(acceso.clone()),
-                    B::OT(refresco.clone()),
-                    B::OF(expira.map(|e| e as f64)),
-                ],
-            )
-            .await
-            .map_err(|e| e.to_string())?;
+    // Solo entran usuarios que ya existen, con correo verificado por Google. Nunca se crean cuentas.
+    let verificado = perfil["email_verified"].as_bool().unwrap_or(false) || perfil["email_verified"].as_str() == Some("true");
+    if !verificado {
+        registrar(&st, &cab, None, Some(&correo), "FAILED_LOGIN", false, Some("Google: correo sin verificar")).await;
+        return falla("AccessDenied");
+    }
+    let existente = match fetch_json_opt(
+        &st.pool,
+        r#"SELECT jsonb_build_object('id', id, 'email', email) FROM "User" WHERE lower(email) = lower($1)"#,
+        &[B::T(correo.clone())],
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!("Google signIn: {e}");
+            return falla("OAuthCallback");
         }
-        Ok(())
+    };
+    let Some((id_usuario, correo)) = existente.and_then(|u| Some((u["id"].as_str()?.to_string(), u["email"].as_str()?.to_string()))) else {
+        registrar(&st, &cab, None, Some(&correo), "FAILED_LOGIN", false, Some("Google: correo no registrado")).await;
+        return falla("AccessDenied");
+    };
+
+    // Los tokens de Google solo se guardan cuando se concedió el calendario; un ingreso normal no los pisa.
+    if con_calendario {
+        let r = exec(
+            &st.pool,
+            r#"UPDATE "User" SET "googleAccessToken" = $2, "googleRefreshToken" = COALESCE($3, "googleRefreshToken"), "googleTokenExpiry" = CASE WHEN $4::float8 IS NULL THEN NULL ELSE to_timestamp($4::float8) AT TIME ZONE 'UTC' END, "updatedAt" = NOW() WHERE id = $1"#,
+            &[B::T(id_usuario.clone()), B::T(acceso.clone()), B::OT(refresco.clone()), B::OF(expira.map(|e| e as f64))],
+        )
+        .await;
+        if let Err(e) = r {
+            tracing::error!("Google signIn: {e}");
+            return falla("OAuthCallback");
+        }
     }
-    .await;
-    if let Err(e) = r {
-        tracing::error!("Google signIn: {e}");
-        return falla("OAuthCallback");
+    // La foto de Google se usa solo si el usuario no tiene una; la elegida en el perfil no se pisa.
+    if let Some(foto) = imagen.as_ref().filter(|f| f.starts_with("https://") && f.split('/').nth(2).map(|h| h.ends_with(".googleusercontent.com")).unwrap_or(false)) {
+        if let Err(e) = exec(&st.pool, r#"UPDATE "User" SET avatar = $2, "updatedAt" = NOW() WHERE id = $1 AND COALESCE(avatar, '') = ''"#, &[B::T(id_usuario.clone()), B::T(foto.clone())]).await {
+            tracing::warn!("no se pudo guardar la foto de Google: {e}");
+        }
     }
-    registrar(&st, &cab, Some(&sub), Some(&correo), "LOGIN", true, None).await;
+    registrar(&st, &cab, Some(&id_usuario), Some(&correo), "LOGIN", true, None).await;
 
     // Callback `jwt`: Google no trae role/avatar, se buscan en la base por correo.
     let db = fetch_json_opt(
         &st.pool,
-        r#"SELECT jsonb_build_object('id', id, 'role', role, 'avatar', avatar, 'microsoftConnected', "microsoftAccessToken" IS NOT NULL AND "microsoftAccessToken" <> '') FROM "User" WHERE email = $1"#,
+        r#"SELECT jsonb_build_object('id', id, 'name', name, 'role', role, 'avatar', avatar, 'googleConnected', "googleAccessToken" IS NOT NULL AND "googleAccessToken" <> '', 'microsoftConnected', "microsoftAccessToken" IS NOT NULL AND "microsoftAccessToken" <> '') FROM "User" WHERE email = $1"#,
         &[B::T(correo.clone())],
     )
     .await
@@ -555,7 +571,7 @@ async fn callback_get(State(st): State<AppState>, Path(proveedor): Path<String>,
     .flatten()
     .unwrap_or(Value::Null);
     let mut token = serde_json::Map::new();
-    token.insert("name".into(), nombre.clone().map(Value::from).unwrap_or(Value::Null));
+    token.insert("name".into(), if db["name"].is_string() { db["name"].clone() } else { nombre.clone().map(Value::from).unwrap_or(Value::Null) });
     token.insert("email".into(), json!(correo));
     if let Some(i) = &imagen {
         token.insert("picture".into(), json!(i));
@@ -568,19 +584,147 @@ async fn callback_get(State(st): State<AppState>, Path(proveedor): Path<String>,
     if !db["avatar"].is_null() {
         token.insert("avatar".into(), db["avatar"].clone());
     }
-    token.insert("googleConnected".into(), json!(true));
+    token.insert("googleConnected".into(), json!(con_calendario || db["googleConnected"].as_bool().unwrap_or(false)));
     token.insert("microsoftConnected".into(), json!(db["microsoftConnected"].as_bool().unwrap_or(false)));
-    token.insert("googleAccessToken".into(), json!(acceso));
-    if let Some(r) = refresco {
-        token.insert("googleRefreshToken".into(), json!(r));
-    }
-    if let Some(e) = expira {
-        token.insert("googleTokenExpiry".into(), json!(e));
+    if con_calendario {
+        token.insert("googleAccessToken".into(), json!(acceso));
+        if let Some(r) = refresco {
+            token.insert("googleRefreshToken".into(), json!(r));
+        }
+        if let Some(e) = expira {
+            token.insert("googleTokenExpiry".into(), json!(e));
+        }
     }
     let Some(jwe) = cifrar_token(&Value::Object(token), secreto, MAX_EDAD) else { return falla("Callback") };
     let mut cookies = limpiar;
     cookies.extend(cookies_sesion(&jwe, &cab));
     let destino = destino(&cab, None);
+    cookies.push(borrar_cookie(&nombre_callback()));
+    redirigir(&destino, &cookies)
+}
+
+// ── Zoho OAuth ───────────────────────────────────────────────────────────────────────────────
+// Mismo cliente de api-console.zoho.com que el CRM Gestor Predios (SSO_ZOHO_*). Reglas iguales a Google:
+// solo entra un correo que ya es usuario del portal; nunca se crean cuentas.
+fn zoho_cfg() -> Option<(String, String, String)> {
+    let id = std::env::var("SSO_ZOHO_CLIENT_ID").ok().filter(|v| !v.is_empty())?;
+    let clave = std::env::var("SSO_ZOHO_CLIENT_SECRET").ok().filter(|v| !v.is_empty())?;
+    let cuentas = std::env::var("SSO_ZOHO_ACCOUNTS").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "https://accounts.zoho.com".into());
+    Some((id, clave, cuentas.trim_end_matches('/').to_string()))
+}
+
+fn ingresar_zoho(st: &AppState, cab: &HeaderMap, cuerpo: &HashMap<String, String>, json_modo: bool, mut cookies: Vec<String>) -> Response {
+    let Some((cliente, _, cuentas)) = zoho_cfg() else {
+        return redirigir(&format!("{}/login?error=Configuration", url_base()), &cookies);
+    };
+    let callback = destino(cab, cuerpo.get("callbackUrl").map(String::as_str));
+    let estado = aleatorio_b64(32);
+    let url = format!(
+        "{cuentas}/oauth/v2/auth?client_id={}&scope={}&response_type=code&access_type=online&prompt=consent&redirect_uri={}&state={}",
+        codificar(&cliente),
+        codificar("AaaServer.profile.READ"),
+        codificar(&format!("{}/api/auth/callback/zoho", url_base())),
+        codificar(&estado),
+    );
+    cookies.push(set_cookie(&nombre_callback(), &callback, Some(900)));
+    if let Some(j) = cifrar_token(&json!({ "value": estado }), &st.cfg.nextauth_secret, 900) {
+        cookies.push(set_cookie(&nombre_state(), &j, Some(900)));
+    }
+    salida(json_modo, &url, &cookies)
+}
+
+async fn callback_zoho(st: &AppState, cab: &HeaderMap, q: &HashMap<String, String>) -> Response {
+    let limpiar = vec![borrar_cookie(&nombre_state()), borrar_cookie(&nombre_pkce())];
+    let falla = |codigo: &str| redirigir(&format!("{}/login?error={codigo}", url_base()), &limpiar);
+    if q.contains_key("error") {
+        return falla("OAuthCallback");
+    }
+    let (Some(codigo), Some(estado_q)) = (q.get("code"), q.get("state")) else { return falla("OAuthCallback") };
+    let secreto = &st.cfg.nextauth_secret;
+    let Some(estado_c) = leer_cookie(cab, &nombre_state()).and_then(|c| descifrar_token(&c, secreto)).and_then(|v| v["value"].as_str().map(String::from)) else {
+        return falla("OAuthCallback");
+    };
+    if &estado_c != estado_q {
+        return falla("OAuthCallback");
+    }
+    let Some((cliente, clave, cuentas_cfg)) = zoho_cfg() else { return falla("Configuration") };
+    // Zoho indica el centro de datos de la cuenta (accounts.zoho.com, .eu, .in...): el token se pide ahí.
+    let cuentas = q
+        .get("accounts-server")
+        .filter(|u| u.starts_with("https://accounts.zoho."))
+        .map(|u| u.trim_end_matches('/').to_string())
+        .unwrap_or(cuentas_cfg);
+    let tokens = st
+        .http
+        .post(format!("{cuentas}/oauth/v2/token"))
+        .form(&[
+            ("grant_type", "authorization_code"),
+            ("code", codigo.as_str()),
+            ("redirect_uri", &format!("{}/api/auth/callback/zoho", url_base())),
+            ("client_id", &cliente),
+            ("client_secret", &clave),
+        ])
+        .send()
+        .await;
+    let tokens: Value = match tokens {
+        Ok(r) => r.json().await.unwrap_or(Value::Null),
+        Err(e) => {
+            tracing::error!("Zoho token: {e}");
+            return falla("OAuthCallback");
+        }
+    };
+    let Some(acceso) = tokens["access_token"].as_str().map(String::from) else {
+        tracing::error!("Zoho no entregó access_token: {}", tokens["error"].as_str().unwrap_or("?"));
+        return falla("OAuthCallback");
+    };
+    let info: Value = match st.http.get(format!("{cuentas}/oauth/user/info")).header("Authorization", format!("Zoho-oauthtoken {acceso}")).send().await {
+        Ok(r) => r.json().await.unwrap_or(Value::Null),
+        Err(e) => {
+            tracing::error!("Zoho user/info: {e}");
+            return falla("OAuthCallback");
+        }
+    };
+    let Some(correo) = info["Email"].as_str().or_else(|| info["email"].as_str()).map(|c| c.trim().to_lowercase()).filter(|c| c.contains('@')) else {
+        return falla("OAuthCallback");
+    };
+    let existente = match fetch_json_opt(
+        &st.pool,
+        r#"SELECT jsonb_build_object('id', id, 'name', name, 'email', email, 'role', role, 'avatar', avatar, 'googleConnected', "googleAccessToken" IS NOT NULL AND "googleAccessToken" <> '', 'microsoftConnected', "microsoftAccessToken" IS NOT NULL AND "microsoftAccessToken" <> '') FROM "User" WHERE lower(email) = lower($1)"#,
+        &[B::T(correo.clone())],
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!("Zoho signIn: {e}");
+            return falla("OAuthCallback");
+        }
+    };
+    let Some(db) = existente.filter(|u| u["id"].is_string()) else {
+        registrar(st, cab, None, Some(&correo), "FAILED_LOGIN", false, Some("Zoho: correo no registrado")).await;
+        return falla("AccessDenied");
+    };
+    let id_usuario = db["id"].as_str().unwrap_or_default().to_string();
+    let correo = db["email"].as_str().unwrap_or(&correo).to_string();
+    registrar(st, cab, Some(&id_usuario), Some(&correo), "LOGIN", true, Some("Zoho")).await;
+
+    let mut token = serde_json::Map::new();
+    token.insert("name".into(), if db["name"].is_string() { db["name"].clone() } else { info["Display_Name"].clone() });
+    token.insert("email".into(), json!(correo));
+    token.insert("sub".into(), json!(id_usuario));
+    token.insert("id".into(), json!(id_usuario));
+    if db["role"].is_string() {
+        token.insert("role".into(), db["role"].clone());
+    }
+    if !db["avatar"].is_null() {
+        token.insert("avatar".into(), db["avatar"].clone());
+    }
+    token.insert("googleConnected".into(), json!(db["googleConnected"].as_bool().unwrap_or(false)));
+    token.insert("microsoftConnected".into(), json!(db["microsoftConnected"].as_bool().unwrap_or(false)));
+    let Some(jwe) = cifrar_token(&Value::Object(token), secreto, MAX_EDAD) else { return falla("Callback") };
+    let mut cookies = limpiar.clone();
+    cookies.extend(cookies_sesion(&jwe, cab));
+    let destino = destino(cab, None);
     cookies.push(borrar_cookie(&nombre_callback()));
     redirigir(&destino, &cookies)
 }
