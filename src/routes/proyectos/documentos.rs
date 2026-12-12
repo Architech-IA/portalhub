@@ -141,6 +141,8 @@ pub(super) async fn obtener(State(st): State<AppState>, o: Opcional, Path((id, f
     Ok(Json(match fila_de(&st, &id, &fase, &clave).await? {
         Some(mut f) => {
             f["existe"] = json!(true);
+            // Sin texto (p. ej. tras rechazar una propuesta) el editor debe poder arrancar con la plantilla.
+            f["estructura"] = r["estructura"].clone();
             f
         }
         None => json!({ "existe": false, "titulo": r["titulo"], "contenido": "", "version": 0, "propuesta": null, "estructura": r["estructura"] }),
