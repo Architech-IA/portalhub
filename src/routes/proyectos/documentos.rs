@@ -30,6 +30,20 @@ fn guia_documento(r: &Value) -> String {
     }
 }
 
+/// ¿El texto trae las mismas secciones «## » que la plantilla, ni más ni menos? (sin distinguir mayúsculas ni numeración)
+fn mismas_secciones(plantilla: &str, md: &str) -> bool {
+    let secciones = |t: &str| {
+        let mut v: Vec<String> = t
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("## "))
+            .map(|x| x.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ').trim().to_lowercase())
+            .collect();
+        v.sort();
+        v
+    };
+    secciones(plantilla) == secciones(md)
+}
+
 async fn requerido(st: &AppState, id: &str, fase: &str, clave: &str) -> Result<Value, ApiError> {
     let plantilla = fetch_text_opt(&st.pool, r#"SELECT plantilla FROM "ProyectoFase" WHERE "solucionId" = $1"#, &[B::T(id.into())])
         .await?
@@ -255,6 +269,17 @@ pub(super) async fn dejar_propuesta(st: &AppState, id: &str, fase: &str, clave: 
     let r = requerido(st, id, fase, clave).await?;
     if md.len() > MAX_DOC {
         return Err(ApiError::bad_request("El documento supera los 200.000 caracteres"));
+    }
+    // La spec de la demo es lo que construye el motor: si no sigue su plantilla, se devuelve para rehacerla.
+    if clave == "spec_demo" {
+        if let Some(e) = r["estructura"].as_str() {
+            if !mismas_secciones(e, md) {
+                return Err(ApiError::bad_request(format!(
+                    "La spec no sigue la plantilla. Rehazla con exactamente esas secciones «##» (sin agregar otras), corta, con un solo flujo principal y datos de ejemplo concretos.\n\n{}",
+                    guia_documento(&r)
+                )));
+            }
+        }
     }
     let titulo = r["titulo"].as_str().unwrap_or("Documento").to_string();
     exec(

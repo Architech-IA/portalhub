@@ -254,7 +254,7 @@ pub async fn generar_prd(st: &AppState, id: &str, extra: Option<&str>) -> ApiRes
         Some(propuestas_txt.clone()).filter(|f| !f.is_empty()).map(|f| format!("Propuestas comerciales (lo prometido al cliente; la ACCEPTED es el alcance vendido):\n{}", truncar(&f, 6000))),
         Some(b.hub.clone()).filter(|f| !f.is_empty()).map(|f| format!("Notas del proceso de preventa (Lead Hub):\n{}", truncar(&f, 12000))),
         Some(diseno_txt.clone()).filter(|f| !f.is_empty()).map(|f| format!("Diseño técnico ya definido (el PRD no debe contradecirlo):\n{f}")),
-        spec_demo(&st, &id).await.map(|x| format!("Spec de la demo (punto de partida del PRD: conserva sus requisitos y reglas, y amplíalos al producto completo):\n{}", truncar(&x, 9000))),
+        spec_demo(&st, &id).await.map(|x| format!("Spec de la demo (punto de partida del PRD: conserva sus requisitos y reglas, y amplíalos al producto completo):\n{}", truncar(&x, 30000))),
         extra.filter(|e| !e.trim().is_empty()).map(|e| format!("Conversación de la sesión de trabajo (lo que la persona ya aclaró o decidió; tiene prioridad sobre cualquier suposición):\n{}", truncar(e, 14000))),
     ]
     .into_iter()
