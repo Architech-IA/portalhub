@@ -168,6 +168,22 @@ pub async fn construir_contexto(st: &AppState, tarea: &str) -> R<String> {
             estable.push(d.texto);
         }
     }
+    // Spec de la demo: mientras no haya un PRD aprobado, es la instrucción principal de lo que se construye.
+    if let Some(sid) = &sol_ctx {
+        let aprobado = crate::util::fetch_text_opt(&st.pool, r#"SELECT prd FROM "Solucion" WHERE id = $1 AND prd IS NOT NULL"#, &[B::T(sid.clone())])
+            .await
+            .ok()
+            .flatten()
+            .and_then(|p| serde_json::from_str::<Value>(&p).ok())
+            .map(|p| p["estadoDocumento"] == "APROBADO")
+            .unwrap_or(false);
+        if !aprobado {
+            if let Some(spec) = crate::routes::soluciones_ia::spec_demo(st, sid).await {
+                estable.push("\n=== SPEC DE LA DEMO (fuente principal: construye lo que dice; lo que está en «Fuera de la demo» no se construye) ===".into());
+                estable.push(cortar(spec.trim(), 9000));
+            }
+        }
+    }
 
     let consejo = fetch_json(
         &st.pool,
