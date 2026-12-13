@@ -2,6 +2,7 @@
 //! El contenido vive aquí; los archivos se generan a partir de él cada vez que alguien los descarga.
 
 use super::*;
+pub(super) mod revision;
 use crate::ofimatica;
 use axum::{
     extract::Query,

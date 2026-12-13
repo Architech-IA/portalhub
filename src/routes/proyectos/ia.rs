@@ -118,6 +118,14 @@ pub(super) fn nuevo_uso_web() -> AtomicBool {
     AtomicBool::new(false)
 }
 
+/// La spec de la demo se revisa sola tras cada propuesta, para que los huecos se pregunten sin que nadie lo pida.
+async fn revisar_spec(st: &AppState, c: &CtxHerr<'_>, fase: &str, clave: &str) -> &'static str {
+    if clave != "spec_demo" || super::documentos::revision::lanzar(st, c.solucion_id, fase, clave, c.usuario_id).await.is_err() {
+        return "";
+    }
+    " Además, arrancó una revisión automática de huecos: en 1 a 3 minutos, al abrir el documento, aparecerán las preguntas para completarlo. Díselo a la persona y no le hagas tú esas preguntas en el chat."
+}
+
 /// Ejecuta una de estas herramientas. `None` si el nombre no es de este módulo.
 pub(super) async fn ejecutar(st: &AppState, nombre: &str, a: &Value, c: &CtxHerr<'_>) -> Option<String> {
     match nombre {
@@ -790,7 +798,7 @@ async fn escribir(st: &AppState, nombre: &str, a: &Value, c: &CtxHerr<'_>) -> St
                 return "Error: ese documento YA EXISTE. No lo dupliques ni lo reescribas: léelo con leer_documento_fase y cambia solo lo necesario con editar_documento. Usa reescribir_completo=true únicamente si la persona pidió rehacerlo entero.".into();
             }
             match super::documentos::dejar_propuesta(st, c.solucion_id, fase, &clave, &md, "IA (sesión)").await {
-                Ok(titulo) => format!("Propuesta dejada en el documento «{titulo}». Debajo de tu respuesta aparece una tarjeta para abrirlo: dile que la pulse, revise la propuesta y la acepte; todavía no cambió nada."),
+                Ok(titulo) => format!("Propuesta dejada en el documento «{titulo}». Debajo de tu respuesta aparece una tarjeta para abrirlo: dile que la pulse, revise la propuesta y la acepte; todavía no cambió nada.{}", revisar_spec(st, c, fase, &clave).await),
                 Err(e) => format!("Error: {}", e.1),
             }
         }
@@ -808,7 +816,7 @@ async fn escribir(st: &AppState, nombre: &str, a: &Value, c: &CtxHerr<'_>) -> St
                 Err(e) => return format!("Error: {e}"),
             };
             match super::documentos::dejar_propuesta(st, c.solucion_id, fase, &clave, &nuevo, "IA (sesión)").await {
-                Ok(titulo) => format!("{} cambio(s) dejados como propuesta sobre «{titulo}»; el resto del documento quedó igual. Dile a la persona qué cambiaste y que abra la tarjeta que aparece debajo de tu respuesta para aceptarlo; todavía no se aplicó.", cambios.len()),
+                Ok(titulo) => format!("{} cambio(s) dejados como propuesta sobre «{titulo}»; el resto del documento quedó igual. Dile a la persona qué cambiaste y que abra la tarjeta que aparece debajo de tu respuesta para aceptarlo; todavía no se aplicó.{}", cambios.len(), revisar_spec(st, c, fase, &clave).await),
                 Err(e) => format!("Error: {}", e.1),
             }
         }
