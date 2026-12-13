@@ -58,6 +58,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/proyectos/{id}/entregables/archivos", get(generados::listar))
         .route("/api/proyectos/{id}/entregables/archivos/{aid}/descargar", get(generados::descargar))
         .route("/api/proyectos/{id}/entregables/{fase}/{clave}/archivo", post(generados::subir))
+        .route("/api/proyectos/{id}/estilo", get(estilo::obtener).put(estilo::guardar))
         .route("/api/proyectos/{id}/documentos", get(documentos::listar))
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}", get(documentos::obtener).put(documentos::guardar))
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}/config", axum::routing::put(documentos::configurar))
@@ -122,6 +123,7 @@ async fn sesion_visible(st: &AppState, solucion_id: &str, sesion_id: &str, u: &U
 }
 
 mod documentos;
+mod estilo;
 mod generados;
 mod ia;
 
@@ -1433,6 +1435,7 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
         let sin_repo = ctx.sol["repositorio"].as_str().map(|r| r.is_empty()).unwrap_or(true) && !en_preventa(&st, &s).await;
         let rol_txt = texto_del_rol(&st, &s).await;
         let mut system = sistema_para(&st, s["tipo"].as_str().unwrap_or("LIBRE"), rol_txt.as_deref(), ctx.sol["nombre"].as_str().unwrap_or(""), &ctx.texto, sin_repo, primer_mensaje).await;
+        system.push_str(&estilo::para_prompt(&st, &solucion_id).await);
         let recortadas: Vec<&str> = ctx.fuentes.iter().filter(|f| f["estado"] == "recortada" || f["estado"] == "omitida").filter_map(|f| f["etiqueta"].as_str()).collect();
         if !recortadas.is_empty() {
             system.push_str(&format!("\n\nATENCIÓN: estas fuentes del contexto están recortadas u omitidas: {}. Si la pregunta puede depender de ellas, léelas con las herramientas ANTES de responder; no afirmes que un dato no existe sin haberlas revisado.", recortadas.join(", ")));
