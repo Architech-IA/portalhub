@@ -132,6 +132,21 @@ pub(super) async fn ejecutar(st: &AppState, nombre: &str, a: &Value, c: &CtxHerr
             Some(escribir(st, nombre, a, c).await)
         }
         "leer_documento_fase" => Some(leer_documento_fase(st, a, c).await),
+        "mostrar_documento" => {
+            let clave = a["entregable"].as_str().unwrap_or("");
+            let Some(fase) = a["fase"].as_str().filter(|f| !f.is_empty()).or(c.fase) else { return Some("Error: indica la fase del documento.".into()) };
+            let titulo = fetch_json_opt(
+                &st.pool,
+                r#"SELECT to_jsonb(titulo) FROM "ProyectoDocumento" WHERE "solucionId" = $1 AND "faseClave" = $2 AND "entregableClave" = $3 AND (btrim(contenido) <> '' OR btrim(COALESCE(propuesta, '')) <> '')"#,
+                &[B::T(c.solucion_id.into()), B::T(fase.into()), B::T(clave.into())],
+            )
+            .await;
+            Some(match titulo {
+                Ok(Some(t)) => format!("Tarjeta de «{}» lista debajo de tu respuesta: dile que la pulse para abrirlo.", t.as_str().unwrap_or(clave)),
+                Ok(None) => format!("Error: ese documento no existe en la fase {fase}. Los que existen:\n{}", super::documentos::inventario(st, c.solucion_id).await.unwrap_or_default()),
+                Err(e) => format!("Error: {e}"),
+            })
+        }
         "leer_artefacto" => Some(crate::routes::artefactos::leer_para_ia(st, c.solucion_id, a["clave"].as_str().unwrap_or("")).await.map(|t| super::trozo(&t, a["desde"].as_f64().unwrap_or(0.0))).unwrap_or_else(|e| format!("Error: {}", e.1))),
         n if n.starts_with("dev_") => Some(dev(st, n, a, c).await),
         _ => None,
