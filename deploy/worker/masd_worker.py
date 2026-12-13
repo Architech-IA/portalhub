@@ -62,7 +62,7 @@ POLL_INTERVAL_S = 2
 MAX_TOOL_ITERATIONS = 100  # techo duro de vueltas de herramientas por tarea
 # Resumen del historial (como Claude Code / OpenCode): cuando una llamada supera este tamano, lo antiguo se resume
 # y solo quedan integros el encargo original y los ultimos intercambios.
-COMPACT_AT_TOKENS = int(os.environ.get('MASD_COMPACT_TOKENS', '80000'))
+COMPACT_AT_TOKENS = int(os.environ.get('MASD_COMPACT_TOKENS', '120000'))
 COMPACT_KEEP_ROUNDS = 6
 MAX_TOOL_RESULT = 12000
 # Antes 8 — muy justo para una task real de codigo con varios archivos a

@@ -75,7 +75,7 @@ pub async fn leer_nota(ruta_rel: &str) -> Option<String> {
 
 // ── Contexto ─────────────────────────────────────────────────────────────────────────────────
 // Antes 8.000 (unos 2.000 tokens): quedaba corto al sumar el diseño técnico. Las tareas gastan 8-55 mil tokens, y el bloque estable se reutiliza entre tareas del sprint.
-const MAX_CONTEXTO: usize = 60_000;
+const MAX_CONTEXTO: usize = 200_000;
 const MAX_TAREAS_SPRINT: usize = 20;
 
 fn miles_es_ar(n: usize) -> String {
