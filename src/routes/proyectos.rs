@@ -917,6 +917,34 @@ async fn documento_texto(st: &AppState, solucion_id: &str, nombre: &str) -> Resu
     }))
 }
 
+/// Documentos en los que la respuesta dejó una propuesta: el chat muestra una tarjeta por cada uno.
+fn anotar_documento(lista: &mut Vec<Value>, nombre: &str, args: &str, res: &str, fase: Option<&str>) {
+    if !matches!(nombre, "proponer_documento" | "editar_documento") || res.starts_with("Error") {
+        return;
+    }
+    let (Some(fase), Ok(a)) = (fase, serde_json::from_str::<Value>(args)) else { return };
+    let (Some(clave), Some(titulo)) = (a["entregable"].as_str(), res.split_once('«').and_then(|(_, r)| r.split_once('»')).map(|(t, _)| t)) else { return };
+    if !lista.iter().any(|d| d["clave"] == clave) {
+        lista.push(json!({ "fase": fase, "clave": clave, "titulo": titulo }));
+    }
+}
+
+#[cfg(test)]
+mod tarjetas_tests {
+    use super::*;
+
+    #[test]
+    fn solo_anota_propuestas_dejadas_y_sin_repetir() {
+        let mut l = vec![];
+        let ok = "Propuesta dejada en el documento «Spec».";
+        anotar_documento(&mut l, "editar_documento", r#"{"entregable":"spec"}"#, ok, Some("diagnostico"));
+        anotar_documento(&mut l, "proponer_documento", r#"{"entregable":"spec"}"#, ok, Some("diagnostico"));
+        anotar_documento(&mut l, "editar_documento", r#"{"entregable":"acta"}"#, "Error: no existe «Acta»", Some("diagnostico"));
+        anotar_documento(&mut l, "leer_documento_fase", r#"{"entregable":"acta"}"#, ok, Some("diagnostico"));
+        assert_eq!(l, vec![json!({ "fase": "diagnostico", "clave": "spec", "titulo": "Spec" })]);
+    }
+}
+
 async fn ejecutar_herramienta(st: &AppState, nombre: &str, args_json: &str, c: &CtxHerr<'_>) -> String {
     let a: Value = if args_json.is_empty() {
         json!({})
@@ -1416,6 +1444,7 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
         let max_tokens = if es_dev || fase_sesion.is_some() { max_tokens.max(8000) } else { max_tokens };
         let sid = format!("proyecto-{sesion_id}");
         let mut herramientas: Vec<Value> = vec![];
+        let mut documentos: Vec<Value> = vec![];
         let mut uso = llm::Uso::default();
         let (mut salida, mut cortada, mut reintento_length) = (String::new(), false, false);
         let mut ronda = 0usize;
@@ -1465,6 +1494,7 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
                     let args = ll.pointer("/function/arguments").and_then(|n| n.as_str()).unwrap_or("");
                     let res = ejecutar_herramienta(&st, nombre, args, &CtxHerr { solucion_id: &solucion_id, sesion_id: &sesion_id, usuario_id: &usuario_id, fase: fase_sesion.as_deref(), uso_web: &uso_web, puede_escribir, desarrollo: dev_ok }).await;
                     herramientas.push(json!({ "nombre": nombre, "args": args.chars().take(200).collect::<String>(), "chars": res.chars().count() }));
+                    anotar_documento(&mut documentos, nombre, args, &res, fase_sesion.as_deref());
                     conversacion.push(json!({ "role": "tool", "tool_call_id": ll["id"], "content": res }));
                 }
                 let _ = exec(&st.pool, r#"UPDATE "ProyectoMensaje" SET metadata = $2::jsonb, "updatedAt" = NOW() WHERE id = $1"#, &[B::T(mensaje_asistente_id.clone()), B::T(json!({ "progreso": herramientas }).to_string())]).await;
@@ -1499,7 +1529,7 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
             }).collect::<Vec<_>>(),
             "totalChars": ctx.total_chars, "modelo": st.cfg.opencode_model, "ms": ms(t0),
             "uso": { "promptTokens": uso.prompt, "cachedTokens": uso.cached, "completionTokens": uso.completion, "reasoningTokens": uso.reasoning },
-            "cortada": cortada, "reintentoLength": reintento_length, "herramientas": herramientas,
+            "cortada": cortada, "reintentoLength": reintento_length, "herramientas": herramientas, "documentos": documentos,
             "ventana": { "desdeOrden": ini, "mensajes": en_ventana.len(), "conResumen": s["resumen"].as_str().map(|r| !r.is_empty()).unwrap_or(false) },
         });
         exec(&st.pool, r#"UPDATE "ProyectoMensaje" SET contenido = $2, estado = 'LISTO', error = NULL, metadata = $3::jsonb, "updatedAt" = NOW() WHERE id = $1"#, &[B::T(mensaje_asistente_id.clone()), B::T(contenido), B::T(metadata.to_string())]).await.map_err(|e| e.to_string())?;
