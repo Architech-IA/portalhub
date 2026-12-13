@@ -59,7 +59,12 @@ EXPLAIN_CALLBACK_URL = os.environ.get('EXECUTOR_EXPLAIN_CALLBACK_URL', 'http://1
 PLAN_CALLBACK_URL = os.environ.get('EXECUTOR_PLAN_CALLBACK_URL', 'http://127.0.0.1:3003/api/executor/plan-complete')
 INTERNAL_API_KEY = os.environ.get('INTERNAL_API_KEY', '')
 POLL_INTERVAL_S = 2
-MAX_TOOL_ITERATIONS = 20  # techo duro: nunca mas de 20 vueltas de herramientas por tarea
+MAX_TOOL_ITERATIONS = 100  # techo duro de vueltas de herramientas por tarea
+# Resumen del historial (como Claude Code / OpenCode): cuando una llamada supera este tamano, lo antiguo se resume
+# y solo quedan integros el encargo original y los ultimos intercambios.
+COMPACT_AT_TOKENS = int(os.environ.get('MASD_COMPACT_TOKENS', '80000'))
+COMPACT_KEEP_ROUNDS = 6
+MAX_TOOL_RESULT = 12000
 # Antes 8 — muy justo para una task real de codigo con varios archivos a
 # explorar/leer/escribir (ej. "OAuth2 M365 & MSAL Integration"): se probo
 # real con el aviso de "te queda 1 paso" ya puesto y siguio fallando por el
@@ -154,6 +159,49 @@ def emit_event(task_id: str, exec_id: str, kind: str, message: str) -> None:
         pass
 
 
+def _historial_a_texto(msgs: list) -> str:
+    partes = []
+    for m in msgs:
+        if m.get('role') == 'assistant':
+            if m.get('content'):
+                partes.append(f"AGENTE: {m['content'][:1500]}")
+            for tc in m.get('tool_calls') or []:
+                fn = tc.get('function', {})
+                partes.append(f"LLAMADA {fn.get('name')}: {(fn.get('arguments') or '')[:600]}")
+        else:
+            etiqueta = 'RESULTADO' if m.get('role') == 'tool' else 'AVISO'
+            partes.append(f"{etiqueta}: {(m.get('content') or '')[:900]}")
+    return '\n'.join(partes)[-120000:]
+
+
+def compact_history(messages: list, api_url: str, model_id: str, timeout_s: int, session_id: str, accumulate) -> list:
+    """Devuelve el historial acortado: [sistema, encargo, resumen, ultimas rondas]. El corte cae siempre antes de un
+    mensaje del agente, para no separar una llamada a herramienta de su resultado."""
+    inicios = [i for i, m in enumerate(messages) if i >= 2 and m.get('role') == 'assistant']
+    if len(inicios) <= COMPACT_KEEP_ROUNDS:
+        return messages
+    corte = inicios[-COMPACT_KEEP_ROUNDS]
+    viejo = _historial_a_texto(messages[2:corte])
+    try:
+        data = call_opencode_once(api_url, model_id, [
+            {'role': 'system', 'content': 'Resumes el trabajo de un agente de codigo para que pueda continuarlo sin el historial.'},
+            {'role': 'user', 'content': (
+                'Resume en texto plano, con datos exactos (rutas, nombres, firmas, errores literales): 1) archivos creados o '
+                'modificados y que cambio en cada uno; 2) lo que se averiguo del repositorio; 3) decisiones tomadas; '
+                '4) errores pendientes; 5) que falta para terminar. No inventes.\n\n' + viejo)},
+        ], 8000, timeout_s, tools=None, session_id=session_id + '-resumen')
+        accumulate(data, es_ronda=False)
+        resumen = strip_reasoning_tags((data.get('choices') or [{}])[0].get('message', {}).get('content') or '')
+        if not resumen.strip():
+            raise RuntimeError('resumen vacio')
+    except Exception as e:
+        log(f'ADVERTENCIA: no se pudo resumir el historial ({e}) — se recortan los resultados antiguos')
+        resumen = viejo[-30000:]
+    return messages[:2] + [{'role': 'user', 'content':
+        'RESUMEN DE TU TRABAJO HASTA AHORA (el historial anterior se compacto; si necesitas el contenido de un archivo, '
+        'vuelve a leerlo):\n' + resumen}] + messages[corte:]
+
+
 def run_agent(api_url: str, model_id: str, system_prompt: str, user_prompt: str, strategy: str, task_id: str = '', exec_id: str = '') -> tuple[str, list, dict]:
     """
     Ejecuta el agente. Si strategy == CODE, habilita herramientas de
@@ -207,12 +255,12 @@ def run_agent(api_url: str, model_id: str, system_prompt: str, user_prompt: str,
     tool_log = []
     usage_total = {'prompt_tokens': 0, 'completion_tokens': 0, 'total_tokens': 0, 'calls': 0}
 
-    def _accumulate(data: dict):
+    def _accumulate(data: dict, es_ronda: bool = True):
         u = data.get('usage') or {}
         usage_total['prompt_tokens'] += u.get('prompt_tokens', 0) or 0
         usage_total['completion_tokens'] += u.get('completion_tokens', 0) or 0
         usage_total['total_tokens'] += u.get('total_tokens', 0) or 0
-        usage_total['calls'] += 1
+        usage_total['calls'] += 1 if es_ronda else 0
         log(f"  usage llamada #{usage_total['calls']}: {u}")
 
     total_iters = MAX_TOOL_ITERATIONS if use_tools else 1
@@ -221,6 +269,7 @@ def run_agent(api_url: str, model_id: str, system_prompt: str, user_prompt: str,
             emit_event(task_id, exec_id, 'run', f'iteración {i + 1}/{total_iters} — OpenCode ({model_id})')
         data = call_opencode_once(api_url, model_id, messages, max_tokens, timeout_s, ALL_TOOL_SCHEMAS if use_tools else None, session_id=session_id)
         _accumulate(data)
+        prompt_tokens = (data.get('usage') or {}).get('prompt_tokens') or len(json.dumps(messages)) // 4
         choice = (data.get('choices') or [{}])[0]
         message = choice.get('message', {})
         tool_calls = message.get('tool_calls')
@@ -308,8 +357,14 @@ def run_agent(api_url: str, model_id: str, system_prompt: str, user_prompt: str,
             messages.append({
                 'role': 'tool',
                 'tool_call_id': tc.get('id', ''),
-                'content': result[:4000],
+                'content': result[:MAX_TOOL_RESULT],
             })
+
+        if use_tools and prompt_tokens >= COMPACT_AT_TOKENS:
+            antes = len(messages)
+            messages = compact_history(messages, api_url, model_id, timeout_s, session_id, _accumulate)
+            if len(messages) < antes and task_id:
+                emit_event(task_id, exec_id, 'info', f'historial resumido ({prompt_tokens} tokens: {antes} mensajes -> {len(messages)})')
 
         # Aviso temprano (mitigacion, no el fix de raiz): un paso antes del
         # ultimo, avisarle explicitamente que se le acaba el presupuesto —

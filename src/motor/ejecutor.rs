@@ -75,7 +75,7 @@ pub async fn leer_nota(ruta_rel: &str) -> Option<String> {
 
 // ── Contexto ─────────────────────────────────────────────────────────────────────────────────
 // Antes 8.000 (unos 2.000 tokens): quedaba corto al sumar el diseño técnico. Las tareas gastan 8-55 mil tokens, y el bloque estable se reutiliza entre tareas del sprint.
-const MAX_CONTEXTO: usize = 40_000;
+const MAX_CONTEXTO: usize = 60_000;
 const MAX_TAREAS_SPRINT: usize = 20;
 
 fn miles_es_ar(n: usize) -> String {
@@ -392,11 +392,11 @@ fn extraer_decisiones(resumen: &str) -> Vec<String> {
 
 // ── Despacho ─────────────────────────────────────────────────────────────────────────────────
 /// Rondas de herramientas que tiene un agente de código por tarea (el tope lo aplica el worker).
-const RONDAS_AGENTE: i64 = 20;
+const RONDAS_AGENTE: i64 = 100;
 
 fn presupuesto_de_rondas() -> String {
     format!(
-        "PRESUPUESTO: tienes como máximo {RONDAS_AGENTE} rondas de herramientas; si se acaban sin terminar, el trabajo queda a medias. Planifica así: (1) lee solo lo imprescindible (máximo 5 rondas; usa grep_files y rangos de líneas, no archivos completos); (2) escribe cuanto antes; (3) deja tsc y las pruebas para las últimas rondas. Si ves que no vas a alcanzar, deja el proyecto compilando con lo que lleves y empieza tu resumen con «PARCIAL:» indicando exactamente qué falta."
+        "PRESUPUESTO: tienes como máximo {RONDAS_AGENTE} rondas de herramientas; si se acaban sin terminar, el trabajo queda a medias. Planifica así: (1) lee lo que necesites antes de escribir, buscando primero (grep_files y rangos de líneas); (2) escribe cuanto antes; (3) deja tsc y las pruebas para las últimas rondas. Si ves que no vas a alcanzar, deja el proyecto compilando con lo que lleves y empieza tu resumen con «PARCIAL:» indicando exactamente qué falta."
     )
 }
 
@@ -701,8 +701,8 @@ async fn verificar(st: &AppState, tarea: &str, titulo: &str, descripcion: Option
         "Evalúa si la siguiente tarea fue completada exitosamente. No juzgues por la longitud de la respuesta — una respuesta corta puede ser perfectamente correcta, y una respuesta larga puede no responder nada de lo pedido.\n\nTAREA: {titulo}\n{}\n{contexto_codigo}\nCRITERIOS DE ACEPTACIÓN:\n{}\n\nRESULTADO REPORTADO:\n{}\n{}\n\nResponde ÚNICAMENTE con JSON válido en este formato:\n{{\n  \"passed\": true/false,\n  \"checklist\": [\n    {{\"criterion\": \"...\", \"passed\": true/false, \"reason\": \"...\"}}\n  ]\n}}\nSin markdown, sin explicación adicional. Solo el JSON.",
         descripcion.filter(|d| !d.is_empty()).map(|d| format!("DESCRIPCIÓN: {d}")).unwrap_or_default(),
         criterios.iter().enumerate().map(|(i, c)| format!("{}. {c}", i + 1)).collect::<Vec<_>>().join("\n"),
-        if resumen.is_empty() { "(el resultado llegó vacío)".to_string() } else { cortar(resumen, 8000) },
-        if largo > 8000 { "\n[... resumen truncado aca solo para el verificador, el resultado real completo es mas largo ...]" } else { "" }
+        if resumen.is_empty() { "(el resultado llegó vacío)".to_string() } else { cortar(resumen, 16_000) },
+        if largo > 16_000 { "\n[... resumen truncado aca solo para el verificador, el resultado real completo es mas largo ...]" } else { "" }
     );
     // Hasta 2 intentos: una llamada que se corta por tiempo o un JSON mal formado del verificador es un fallo del propio verificador, no del
     // trabajo de la tarea (visto en el eval del 09/10/2026: el código compilaba y el verificador murió a los 90 s). El worker espera el cierre
@@ -718,7 +718,7 @@ async fn verificar(st: &AppState, tarea: &str, titulo: &str, descripcion: Option
                 "Eres Sigma, agente verificador de calidad de ArchiTechIA. Juzgás si un resultado responde de verdad lo que se pidió, nunca por longitud del texto.",
                 &usuario,
                 &format!("masd-verify-{tarea}"),
-                2048,
+                4096,
                 100,
             )
             .await
@@ -816,11 +816,11 @@ pub async fn finalizar(st: &AppState, c: Cierre) -> R<Value> {
             checklist = vec![json!({ "criterion": "El código escrito compila (tsc --noEmit)", "passed": false, "reason": format!("Errores reales de TypeScript en los archivos que esta tarea escribió:\n{}", chequeo.errores.join("\n")) })];
         } else {
             let archivos: Vec<String> = archivos_tocados(&c.tool_log);
-            // El parche real de la tarea (tope de 9.000 caracteres) para que el verificador juzgue el código y no solo el resumen.
+            // El parche real de la tarea (tope de 60.000 caracteres) para que el verificador juzgue el código y no solo el resumen.
             let cambios = match (&wt_tarea, uso_worktree) {
                 (Some(wt), true) => {
                     let d = repo::diff_de_tarea(wt).await;
-                    if d.chars().count() > 9000 { format!("{}\n[diff truncado: la tarea cambió más de lo que cabe acá]", cortar(&d, 9000)) } else { d }
+                    if d.chars().count() > 60_000 { format!("{}\n[diff truncado: la tarea cambió más de lo que cabe acá]", cortar(&d, 60_000)) } else { d }
                 }
                 _ => String::new(),
             };
