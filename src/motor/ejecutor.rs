@@ -1205,8 +1205,8 @@ mod pruebas_rondas {
     fn detecta_cuando_la_tarea_agoto_sus_rondas() {
         assert!(agoto_rondas("... se alcanzo el limite de pasos de herramientas ...", None));
         assert!(agoto_rondas("... se alcanzó el límite de pasos de herramientas ...", None));
-        assert!(agoto_rondas("terminé", Some(&json!({ "calls": 21 }))));
-        assert!(agoto_rondas("terminé", Some(&json!({ "calls": 20 }))));
+        assert!(agoto_rondas("terminé", Some(&json!({ "calls": 101 }))));
+        assert!(agoto_rondas("terminé", Some(&json!({ "calls": 100 }))));
         assert!(!agoto_rondas("terminé", Some(&json!({ "calls": 7 }))));
         assert!(!agoto_rondas("terminé", None));
     }
@@ -1223,6 +1223,6 @@ mod pruebas_rondas {
     #[test]
     fn el_presupuesto_dice_las_rondas_y_como_avisar() {
         let p = presupuesto_de_rondas();
-        assert!(p.contains("20 rondas") && p.contains("PARCIAL:") && p.contains("escribe cuanto antes"));
+        assert!(p.contains("100 rondas") && p.contains("PARCIAL:") && p.contains("escribe cuanto antes"));
     }
 }

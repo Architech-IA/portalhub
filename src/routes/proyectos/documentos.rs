@@ -266,6 +266,93 @@ async fn quitar_propuesta(st: &AppState, id: &str, fase: &str, clave: &str) -> R
     Ok(())
 }
 
+/// Texto sobre el que la IA debe trabajar: la propuesta pendiente si la hay (para que los cambios se acumulen) o la versión guardada.
+pub(super) async fn texto_vigente(st: &AppState, id: &str, fase: &str, clave: &str) -> Result<Option<(String, bool)>, ApiError> {
+    let Some(f) = fila_de(st, id, fase, clave).await? else { return Ok(None) };
+    if let Some(p) = f["propuesta"].as_str().filter(|p| !p.trim().is_empty()) {
+        return Ok(Some((p.to_string(), true)));
+    }
+    let t = a_texto(f["contenido"].as_str().unwrap_or(""));
+    Ok((!t.trim().is_empty()).then_some((t, false)))
+}
+
+/// Los documentos que ya existen en el proyecto, uno por línea.
+pub(super) async fn inventario(st: &AppState, id: &str) -> Result<String, ApiError> {
+    let l = fetch_json(
+        &st.pool,
+        r#"SELECT COALESCE(jsonb_agg(to_jsonb(x) ORDER BY x."faseClave", x.titulo), '[]'::jsonb) FROM (SELECT titulo, "faseClave", "entregableClave", length(contenido) n, btrim(COALESCE(propuesta, '')) <> '' pendiente
+             FROM "ProyectoDocumento" WHERE "solucionId" = $1 AND (btrim(contenido) <> '' OR btrim(COALESCE(propuesta, '')) <> '')) x"#,
+        &[B::T(id.into())],
+    )
+    .await?;
+    let v: Vec<String> = l.as_array().cloned().unwrap_or_default().iter().map(|x| format!("- fase {} · entregable {} · «{}» ({} caracteres{})", x["faseClave"].as_str().unwrap_or(""), x["entregableClave"].as_str().unwrap_or(""), x["titulo"].as_str().unwrap_or(""), x["n"].as_i64().unwrap_or(0), if x["pendiente"] == true { ", con propuesta sin aceptar" } else { "" })).collect();
+    Ok(if v.is_empty() { "Todavía no hay documentos escritos.".into() } else { v.join("\n") })
+}
+
+/// (nivel, título sin numeración y en minúsculas) de una línea de encabezado Markdown.
+fn titulo_de(l: &str) -> Option<(usize, String)> {
+    let n = l.chars().take_while(|c| *c == '#').count();
+    if n == 0 || !l[n..].starts_with(' ') {
+        return None;
+    }
+    Some((n, normal(&l[n..])))
+}
+
+fn normal(t: &str) -> String {
+    t.replace("**", "").trim().trim_start_matches(|c: char| c == '#' || c.is_ascii_digit() || c == '.' || c == ' ').trim().to_lowercase()
+}
+
+/// Posiciones (línea inicial, línea final excluida) de la sección con ese título; incluye sus subsecciones.
+fn tramo(lineas: &[String], titulo: &str) -> Result<(usize, usize), String> {
+    let buscado = normal(titulo);
+    let hallados: Vec<(usize, usize)> = lineas.iter().enumerate().filter_map(|(i, l)| titulo_de(l).filter(|(_, t)| *t == buscado).map(|(n, _)| (i, n))).collect();
+    let [(i, nivel)] = hallados[..] else {
+        let hay: Vec<&str> = lineas.iter().filter(|l| titulo_de(l).is_some()).map(String::as_str).collect();
+        return Err(format!("{} la sección «{titulo}». Secciones del documento:\n{}", if hallados.is_empty() { "No existe" } else { "Está repetida" }, hay.join("\n")));
+    };
+    let fin = lineas.iter().enumerate().skip(i + 1).find(|(_, l)| titulo_de(l).map(|(n, _)| n <= nivel).unwrap_or(false)).map(|(j, _)| j).unwrap_or(lineas.len());
+    Ok((i, fin))
+}
+
+/// Aplica cambios puntuales a un Markdown. Si uno falla no se aplica ninguno.
+pub(super) fn aplicar_cambios(base: &str, cambios: &[Value]) -> Result<String, String> {
+    if cambios.is_empty() {
+        return Err("Faltan los cambios.".into());
+    }
+    let mut doc = base.replace("\r\n", "\n");
+    for (i, c) in cambios.iter().enumerate() {
+        let k = |x: &str| c[x].as_str().filter(|v| !v.is_empty());
+        let err = |m: String| format!("Cambio {}: {m}", i + 1);
+        if let Some(buscar) = k("buscar") {
+            let veces = doc.matches(buscar).count();
+            if veces != 1 {
+                return Err(err(format!("el texto a buscar aparece {veces} veces; debe aparecer exactamente una. Léelo de nuevo y copia un fragmento exacto y único.")));
+            }
+            doc = doc.replacen(buscar, c["reemplazar"].as_str().unwrap_or(""), 1);
+            continue;
+        }
+        let contenido = k("contenido").ok_or_else(|| err("falta «contenido» o «buscar».".into()))?.trim().to_string();
+        let mut lineas: Vec<String> = doc.lines().map(String::from).collect();
+        if let Some(s) = k("seccion") {
+            let (ini, fin) = tramo(&lineas, s).map_err(err)?;
+            // Si el contenido no trae el encabezado, se conserva el que estaba.
+            let bloque = if titulo_de(contenido.lines().next().unwrap_or("")).is_some() { contenido } else { format!("{}\n\n{contenido}", lineas[ini]) };
+            lineas.splice(ini..fin, [bloque, String::new()]);
+        } else if let Some(s) = k("despues_de") {
+            let (_, fin) = tramo(&lineas, s).map_err(err)?;
+            lineas.splice(fin..fin, [String::new(), contenido, String::new()]);
+        } else {
+            lineas.push(String::new());
+            lineas.push(contenido);
+        }
+        doc = lineas.join("\n");
+        while doc.contains("\n\n\n") {
+            doc = doc.replace("\n\n\n", "\n\n");
+        }
+    }
+    Ok(doc.trim().to_string())
+}
+
 /// La IA (desde una sesión) deja el texto de un documento como propuesta. Devuelve el título del documento.
 pub(super) async fn dejar_propuesta(st: &AppState, id: &str, fase: &str, clave: &str, md: &str, por: &str) -> Result<String, ApiError> {
     let r = requerido(st, id, fase, clave).await?;
@@ -785,5 +872,22 @@ mod pruebas_html {
         assert!(md.contains("- uno") && md.contains("- dos"), "{md}");
         assert!(md.contains("| A | B |") && md.contains("| --- | --- |") && md.contains("| 1 | 2 |"), "{md}");
         assert_eq!(a_texto("## Ya es markdown"), "## Ya es markdown");
+    }
+}
+
+#[cfg(test)]
+mod edicion_tests {
+    use super::*;
+    const D: &str = "# Spec\n\n## 1. Objetivo\nA\n\n## 2. Flujo\nB\n\n### Detalle\nC\n\n## 3. Datos\nD";
+    #[test]
+    fn cambia_solo_lo_pedido() {
+        let r = aplicar_cambios(D, &[json!({"seccion":"Flujo","contenido":"Nuevo"}), json!({"buscar":"\nD","reemplazar":"\nE"})]).unwrap();
+        assert_eq!(r, "# Spec\n\n## 1. Objetivo\nA\n\n## 2. Flujo\n\nNuevo\n\n## 3. Datos\nE");
+        assert!(aplicar_cambios(D, &[json!({"despues_de":"Objetivo","contenido":"## Extra\nZ"})]).unwrap().contains("A\n\n## Extra\nZ\n\n## 2. Flujo"));
+    }
+    #[test]
+    fn rechaza_lo_que_no_encuentra() {
+        assert!(aplicar_cambios(D, &[json!({"seccion":"Nada","contenido":"x"})]).unwrap_err().contains("## 2. Flujo"));
+        assert!(aplicar_cambios(D, &[json!({"buscar":"#","reemplazar":""})]).is_err());
     }
 }

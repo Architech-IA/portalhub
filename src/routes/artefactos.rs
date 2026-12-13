@@ -290,6 +290,48 @@ fn posicion_libre(nodos: &[Value]) -> (i64, i64) {
 }
 
 /// Aplica las operaciones de una propuesta al texto del artefacto. Pura: no toca la base de datos.
+/// Nombre con el que una persona reconoce un elemento; sirve para detectar repetidos.
+fn identidad(v: &Value) -> String {
+    ["from", "to", "label", "nombre", "titulo", "capa", "tecnologia", "decision", "ambiente", "actividad", "que"]
+        .iter()
+        .filter_map(|k| v[*k].as_str())
+        .map(|x| x.trim().to_lowercase())
+        .filter(|x| !x.is_empty())
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+fn repetido(lista: &[Value], v: &Value) -> Result<(), ApiError> {
+    let n = identidad(v);
+    match lista.iter().find(|x| !n.is_empty() && identidad(x) == n) {
+        Some(x) => Err(ApiError::bad_request(format!("Ese elemento ya existe (id {}): usa op 'editar' en vez de agregarlo otra vez", x["id"].as_str().unwrap_or("sin id")))),
+        None => Ok(()),
+    }
+}
+
+/// `editar` o `quitar` un elemento existente, por id o por su nombre. Devuelve el id afectado.
+fn cambiar_existente(lista: &mut Vec<Value>, op: &Value) -> Result<String, ApiError> {
+    let id = op["id"].as_str().unwrap_or("").trim().to_string();
+    let pos = lista
+        .iter()
+        .position(|x| !id.is_empty() && (x["id"].as_str() == Some(id.as_str()) || identidad(x) == id.to_lowercase()))
+        .ok_or_else(|| ApiError::bad_request(format!("No existe el elemento «{id}»: léelo con leer_artefacto")))?;
+    let afectado = lista[pos]["id"].as_str().unwrap_or("").to_string();
+    if op["op"] == "quitar" {
+        lista.remove(pos);
+    } else {
+        let cambios = op["cambios"].as_object().ok_or_else(|| ApiError::bad_request("editar necesita «cambios»"))?;
+        for (k, v) in cambios.iter().filter(|(k, _)| k.as_str() != "id") {
+            lista[pos][k.as_str()] = v.clone();
+        }
+    }
+    Ok(afectado)
+}
+
+fn es_cambio(op: &Value) -> bool {
+    matches!(op["op"].as_str(), Some("editar") | Some("quitar"))
+}
+
 pub fn aplicar_ops(clave: &str, actual: &str, ops: &Value) -> Result<String, ApiError> {
     let lista = ops.as_array().filter(|o| !o.is_empty()).ok_or_else(|| ApiError::bad_request("La propuesta no trae operaciones"))?;
     match clave {
@@ -301,8 +343,23 @@ pub fn aplicar_ops(clave: &str, actual: &str, ops: &Value) -> Result<String, Api
                 _ => (vec![], vec![]),
             };
             for op in lista {
+                if es_cambio(op) {
+                    match op["ruta"].as_str() {
+                        Some("nodes") => {
+                            let id = cambiar_existente(&mut nodos, op)?;
+                            if op["op"] == "quitar" {
+                                conex.retain(|c| c["from"] != id.as_str() && c["to"] != id.as_str());
+                            }
+                        }
+                        Some("connections") => {
+                            cambiar_existente(&mut conex, op)?;
+                        }
+                        _ => return Err(ApiError::bad_request("Ruta inválida para la arquitectura")),
+                    }
+                    continue;
+                }
                 if op["op"] != "agregar" {
-                    return Err(ApiError::bad_request("En la arquitectura solo se puede agregar"));
+                    return Err(ApiError::bad_request("Operación desconocida en la arquitectura"));
                 }
                 let mut v = op["valor"].clone();
                 if !v.is_object() {
@@ -322,6 +379,7 @@ pub fn aplicar_ops(clave: &str, actual: &str, ops: &Value) -> Result<String, Api
                             v["x"] = json!(x);
                             v["y"] = json!(y);
                         }
+                        repetido(&nodos, &v)?;
                         nodos.push(v);
                     }
                     Some("connections") => {
@@ -330,6 +388,7 @@ pub fn aplicar_ops(clave: &str, actual: &str, ops: &Value) -> Result<String, Api
                         if !existe(f) || !existe(t) {
                             return Err(ApiError::bad_request("Una conexión apunta a un componente que no existe"));
                         }
+                        repetido(&conex, &v)?;
                         conex.push(v);
                     }
                     _ => return Err(ApiError::bad_request("Ruta inválida para la arquitectura")),
@@ -344,8 +403,14 @@ pub fn aplicar_ops(clave: &str, actual: &str, ops: &Value) -> Result<String, Api
             }
             for op in lista {
                 let ruta = op["ruta"].as_str().unwrap_or("");
-                if op["op"] != "agregar" || !["entidades", "stack", "integraciones", "decisiones"].contains(&ruta) {
-                    return Err(ApiError::bad_request("En el diseño solo se pueden agregar entidades, stack, integraciones o decisiones"));
+                if !["entidades", "stack", "integraciones", "decisiones"].contains(&ruta) || !(op["op"] == "agregar" || es_cambio(op)) {
+                    return Err(ApiError::bad_request("En el diseño se pueden agregar, editar o quitar entidades, stack, integraciones o decisiones"));
+                }
+                if es_cambio(op) {
+                    let mut l = d[ruta].as_array().cloned().unwrap_or_default();
+                    cambiar_existente(&mut l, op)?;
+                    d[ruta] = Value::Array(l);
+                    continue;
                 }
                 let mut v = op["valor"].clone();
                 if !v.is_object() {
@@ -357,6 +422,7 @@ pub fn aplicar_ops(clave: &str, actual: &str, ops: &Value) -> Result<String, Api
                 if !d[ruta].is_array() {
                     d[ruta] = json!([]);
                 }
+                repetido(d[ruta].as_array().map(Vec::as_slice).unwrap_or(&[]), &v)?;
                 d[ruta].as_array_mut().map(|a| a.push(v));
             }
             Ok(d.to_string())
@@ -519,7 +585,16 @@ pub fn aplicar_ops(clave: &str, actual: &str, ops: &Value) -> Result<String, Api
                         if !base[ruta].is_array() {
                             base[ruta] = json!([]);
                         }
+                        repetido(base[ruta].as_array().map(Vec::as_slice).unwrap_or(&[]), &fila)?;
                         base[ruta].as_array_mut().map(|a| a.push(fila));
+                    }
+                    Some("editar") | Some("quitar") => {
+                        if !matches!(ruta, "ambientes" | "raci" | "comunicacion") {
+                            return Err(ApiError::bad_request("Ruta del plan de ejecución desconocida"));
+                        }
+                        let mut l = base[ruta].as_array().cloned().unwrap_or_default();
+                        cambiar_existente(&mut l, op)?;
+                        base[ruta] = Value::Array(l);
                     }
                     Some("establecer") => {
                         if !matches!(ruta, "qa" | "release" | "cambios") {
@@ -658,12 +733,41 @@ async fn propuesta_crear(State(st): State<AppState>, sesion: Session, Path(id): 
 }
 
 /// Forma mínima de las operaciones al crear la propuesta (el detalle se vuelve a comprobar al aceptarla, contra el contenido de ese momento).
+fn forma_elemento(op: &Value) -> bool {
+    match op["op"].as_str() {
+        Some("agregar") => op["valor"].is_object(),
+        Some("editar") => op["id"].is_string() && op["cambios"].is_object(),
+        Some("quitar") => op["id"].is_string(),
+        _ => false,
+    }
+}
+
+/// Lo que ve la IA antes de cambiar un artefacto: el contenido actual (con ids) y lo que ya está propuesto sin aceptar.
+pub(crate) async fn leer_para_ia(st: &AppState, sol: &str, clave: &str) -> Result<String, ApiError> {
+    clave_valida(clave)?;
+    let actual = texto_de(st, sol, clave).await?.unwrap_or_default();
+    let p = fetch_json_opt(&st.pool, r#"SELECT COALESCE(jsonb_agg(jsonb_build_object('titulo', titulo, 'ops', ops)), '[]'::jsonb) FROM "ArtefactoPropuesta" WHERE "solucionId" = $1 AND clave = $2 AND estado = 'PENDIENTE'"#, &[B::T(sol.into()), B::T(clave.into())]).await?.unwrap_or_else(|| json!([]));
+    Ok(format!("CONTENIDO ACTUAL:\n{}\n\nPROPUESTAS SIN ACEPTAR (no las repitas): {p}", if actual.trim().is_empty() { "(vacío)" } else { &actual }))
+}
+
+/// Ensaya los cambios sobre lo actual antes de proponerlos: los errores y los repetidos vuelven a la IA de inmediato.
+pub(crate) async fn ensayar(st: &AppState, sol: &str, clave: &str, ops: &Value) -> Result<(), ApiError> {
+    validar_forma(clave, ops)?;
+    let actual = texto_de(st, sol, clave).await?.unwrap_or_default();
+    aplicar_ops(clave, &actual, ops)?;
+    let igual = fetch_text_opt(&st.pool, r#"SELECT id FROM "ArtefactoPropuesta" WHERE "solucionId" = $1 AND clave = $2 AND estado = 'PENDIENTE' AND ops::jsonb = $3::text::jsonb LIMIT 1"#, &[B::T(sol.into()), B::T(clave.into()), B::T(ops.to_string())]).await?;
+    match igual {
+        Some(_) => Err(ApiError::bad_request("Ya hay una propuesta igual esperando que la acepten")),
+        None => Ok(()),
+    }
+}
+
 fn validar_forma(clave: &str, ops: &Value) -> Result<(), ApiError> {
     let lista = ops.as_array().filter(|o| !o.is_empty() && o.len() <= 40).ok_or_else(|| ApiError::bad_request("La propuesta debe traer entre 1 y 40 operaciones"))?;
     for op in lista {
         let ok = match clave {
-            "arquitectura" => op["op"] == "agregar" && matches!(op["ruta"].as_str(), Some("nodes") | Some("connections")) && op["valor"].is_object(),
-            "disenoTecnico" => op["op"] == "agregar" && matches!(op["ruta"].as_str(), Some("entidades") | Some("stack") | Some("integraciones") | Some("decisiones")) && op["valor"].is_object(),
+            "arquitectura" => matches!(op["ruta"].as_str(), Some("nodes") | Some("connections")) && forma_elemento(op),
+            "disenoTecnico" => matches!(op["ruta"].as_str(), Some("entidades") | Some("stack") | Some("integraciones") | Some("decisiones")) && forma_elemento(op),
             "prd" => lista.len() == 1 && op["op"] == "reemplazar" && op["valor"].is_object(),
             "cronograma" => match op["op"].as_str() {
                 Some("desplazar") => op["dias"].as_i64().map(|d| d != 0 && d.abs() <= 365).unwrap_or(false),
@@ -675,6 +779,7 @@ fn validar_forma(clave: &str, ops: &Value) -> Result<(), ApiError> {
             "planEjecucion" => match op["op"].as_str() {
                 Some("agregar") => matches!(op["ruta"].as_str(), Some("ambientes") | Some("raci") | Some("comunicacion")) && op["valor"].is_object(),
                 Some("establecer") => matches!(op["ruta"].as_str(), Some("qa") | Some("release") | Some("cambios")) && op["valor"].is_string(),
+                Some("editar") | Some("quitar") => matches!(op["ruta"].as_str(), Some("ambientes") | Some("raci") | Some("comunicacion")) && forma_elemento(op),
                 _ => false,
             },
             _ => return Err(ApiError::bad_request("Este artefacto todavía no admite propuestas")),
@@ -860,6 +965,17 @@ mod tests {
         assert!(aplicar_ops("planEjecucion", "{}", &json!([{ "op": "establecer", "ruta": "estadoDocumento", "valor": "APROBADO" }])).is_err(), "no se puede aprobar por propuesta");
         assert!(validar_forma("planEjecucion", &json!([{ "op": "establecer", "ruta": "qa", "valor": "x" }])).is_ok());
         assert!(validar_forma("planEjecucion", &json!([{ "op": "establecer", "ruta": "qa", "valor": { "a": 1 } }])).is_err());
+    }
+
+    #[test]
+    fn se_edita_y_quita_lo_existente_sin_duplicar() {
+        let base = r#"{"nodes":[{"id":"a","label":"API","type":"externo"},{"id":"b","label":"BD","type":"externo"}],"connections":[{"from":"a","to":"b"}]}"#;
+        assert!(aplicar_ops("arquitectura", base, &json!([{"op":"agregar","ruta":"nodes","valor":{"label":"api"}}])).is_err());
+        let r = aplicar_ops("arquitectura", base, &json!([{"op":"editar","ruta":"nodes","id":"a","cambios":{"label":"API pública"}}, {"op":"quitar","ruta":"nodes","id":"BD"}])).unwrap();
+        let v: Value = serde_json::from_str(&r).unwrap();
+        assert_eq!(v["nodes"].as_array().unwrap().len(), 1);
+        assert_eq!(v["nodes"][0]["label"], "API pública");
+        assert_eq!(v["connections"].as_array().unwrap().len(), 0);
     }
 
     #[test]
