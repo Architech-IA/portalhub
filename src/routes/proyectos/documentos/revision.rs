@@ -8,7 +8,7 @@ const POR: &str = "IA (revisión)";
 const ESTANDAR: &str = "Aplicación web pensada para escritorio, en español de Colombia; datos en base de datos propia con datos de ejemplo cargados y un botón para reiniciar la demo; integraciones externas (aseguradoras, mensajería, pagos) simuladas y rotuladas como tales; usuarios de demo con sus roles, con las claves en los datos semilla y no en el documento; las fechas de ejemplo son relativas al día de la presentación.";
 
 async fn leer_estado(st: &AppState, id: &str, fase: &str, clave: &str) -> Result<Option<Value>, ApiError> {
-    Ok(fetch_json_opt(&st.pool, r#"SELECT revision FROM "ProyectoDocumento" WHERE "solucionId" = $1 AND "faseClave" = $2 AND "entregableClave" = $3"#, &[B::T(id.into()), B::T(fase.into()), B::T(clave.into())]).await?.filter(|v| v.is_object()))
+    Ok(fetch_json_opt(&st.pool, r#"SELECT COALESCE(revision, 'null'::jsonb) FROM "ProyectoDocumento" WHERE "solucionId" = $1 AND "faseClave" = $2 AND "entregableClave" = $3"#, &[B::T(id.into()), B::T(fase.into()), B::T(clave.into())]).await?.filter(|v| v.is_object()))
 }
 
 async fn poner_estado(st: &AppState, id: &str, fase: &str, clave: &str, v: &Value) -> Result<(), ApiError> {
