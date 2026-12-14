@@ -80,7 +80,7 @@ Devuelve SOLO un objeto JSON: {{"preguntas": [{{"tipo": "negocio|decision", "pre
         estilo = m.estilo
     );
     let user = format!("QUÉ DEBE CONTENER:\n{}\n\nCONTEXTO DEL PROYECTO:\n{}\n\nESPECIFICACIÓN A REVISAR:\n{}", m.guia, m.contexto, crate::routes::soluciones_ia::truncar(&m.texto, super::super::TOPE_COMPLETO));
-    let salida = crate::llm::call_open_code(st, &system, &user, &format!("revision-spec-{id}"), 10000, 280).await?;
+    let salida = crate::llm::call_open_code(st, &system, &user, &format!("revision-spec-{id}"), 32000, 340).await?;
     let obj = crate::routes::soluciones_ia::extraer_objeto(&salida).filter(|o| o["preguntas"].is_array()).ok_or("No se pudo interpretar la revisión; inténtalo de nuevo.")?;
     Ok(json!({ "estado": "preguntas", "preguntas": limpiar_preguntas(&obj) }))
 }
@@ -136,7 +136,7 @@ Reglas:
         estilo = if m.estilo.is_empty() { String::new() } else { "\nEl estilo visual ya está elegido en el proyecto: menciónalo por su nombre y di que se usa el código de «Estilo visual», sin copiarlo.".to_string() + &m.estilo }
     );
     let user = format!("QUÉ DEBE CONTENER:\n{}\n\nCONTEXTO DEL PROYECTO:\n{}\n\nDOCUMENTO ACTUAL:\n{}\n\nHUECOS Y CÓMO SE RESUELVEN:\n{resueltas}", m.guia, m.contexto, crate::routes::soluciones_ia::truncar(&m.texto, super::super::TOPE_COMPLETO));
-    let salida = crate::llm::call_open_code(st, &system, &user, &format!("revision-spec-{id}-completar"), 16000, 300).await?;
+    let salida = crate::llm::call_open_code(st, &system, &user, &format!("revision-spec-{id}-completar"), 40000, 340).await?;
     let md = super::super::generados::sin_bloque_de_codigo(&salida);
     // Si el modelo cortó o perdió secciones, no se deja una propuesta incompleta.
     if !mismas_secciones(&m.texto, &md) {
