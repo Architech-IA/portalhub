@@ -75,7 +75,7 @@ pub async fn leer_nota(ruta_rel: &str) -> Option<String> {
 
 // ── Contexto ─────────────────────────────────────────────────────────────────────────────────
 // Antes 8.000 (unos 2.000 tokens): quedaba corto al sumar el diseño técnico. Las tareas gastan 8-55 mil tokens, y el bloque estable se reutiliza entre tareas del sprint.
-const MAX_CONTEXTO: usize = 200_000;
+const MAX_CONTEXTO: usize = 600_000;
 const MAX_TAREAS_SPRINT: usize = 20;
 
 fn miles_es_ar(n: usize) -> String {
@@ -180,7 +180,7 @@ pub async fn construir_contexto(st: &AppState, tarea: &str) -> R<String> {
         if !aprobado {
             if let Some(spec) = crate::routes::soluciones_ia::spec_demo(st, sid).await {
                 estable.push("\n=== SPEC DE LA DEMO (fuente principal: construye lo que dice; lo que está en «Fuera de la demo» no se construye) ===".into());
-                estable.push(cortar(spec.trim(), 30000));
+                estable.push(cortar(spec.trim(), crate::routes::proyectos::TOPE_COMPLETO));
             }
         }
     }

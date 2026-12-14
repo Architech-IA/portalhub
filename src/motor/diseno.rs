@@ -15,8 +15,8 @@ use crate::{
     util::{fetch_json_opt, B},
 };
 
-const MAX_DISENO: usize = 8000;
-const MAX_ITEMS: usize = 40;
+const MAX_DISENO: usize = crate::routes::proyectos::TOPE_COMPLETO;
+const MAX_ITEMS: usize = 1000;
 /// Marca que el agente escribe en su resumen cuando la tarea le obligó a salirse del diseño.
 pub const MARCA_CAMBIO: &str = "CAMBIO DE DISEÑO:";
 /// Marca que el revisor pone en el motivo de su criterio cuando el diff se aparta del diseño (no depende de que el agente lo declare).
@@ -84,7 +84,7 @@ pub fn resumir(diseno: Option<&str>, arquitectura: Option<&str>) -> Option<Disen
     let mut l: Vec<String> = vec![format!("{ENCABEZADO} (estado: {estado}) ===")];
     l.push("REGLAS: este diseño es la referencia del proyecto. (1) Usa estos nombres de entidades, atributos y relaciones: no inventes tablas ni cambies relaciones por tu cuenta. (2) Respeta el stack, las integraciones y las decisiones. (3) Si la tarea te obliga a salirte del diseño, hazlo solo si la tarea lo pide expresamente y escribe en tu resumen final una línea que empiece con «CAMBIO DE DISEÑO:» explicando qué cambiaste y por qué.".into());
     if !arq_texto.is_empty() {
-        l.push(format!("ARQUITECTURA: {}", cortar(&arq_texto, 700)));
+        l.push(format!("ARQUITECTURA: {}", cortar(&arq_texto, MAX_DISENO)));
     }
     if !nodos.is_empty() {
         let etiquetas: HashMap<&str, &str> = nodos.iter().filter_map(|n| Some((n["id"].as_str()?, n["label"].as_str()?))).collect();
@@ -105,7 +105,7 @@ pub fn resumir(diseno: Option<&str>, arquitectura: Option<&str>) -> Option<Disen
         for e in entidades.iter().take(MAX_ITEMS) {
             let nombre = texto(e, "nombre");
             let rel = texto(e, "relaciones");
-            l.push(format!("- {nombre}: {}{}", cortar(&texto(e, "atributos"), 220), if rel.is_empty() { String::new() } else { format!(" | relaciones: {}", cortar(&rel, 160)) }));
+            l.push(format!("- {nombre}: {}{}", cortar(&texto(e, "atributos"), MAX_DISENO), if rel.is_empty() { String::new() } else { format!(" | relaciones: {}", cortar(&rel, MAX_DISENO)) }));
             if !nombre.is_empty() {
                 nombres_entidades.push(nombre);
             }
@@ -115,19 +115,19 @@ pub fn resumir(diseno: Option<&str>, arquitectura: Option<&str>) -> Option<Disen
         l.push("STACK:".into());
         for s in stack.iter().take(MAX_ITEMS) {
             let j = texto(s, "justificacion");
-            l.push(format!("- {}: {}{}", texto(s, "capa"), texto(s, "tecnologia"), if j.is_empty() { String::new() } else { format!(" ({})", cortar(&j, 120)) }));
+            l.push(format!("- {}: {}{}", texto(s, "capa"), texto(s, "tecnologia"), if j.is_empty() { String::new() } else { format!(" ({})", cortar(&j, MAX_DISENO)) }));
         }
     }
     if !integ.is_empty() {
         l.push("INTEGRACIONES:".into());
         for i in integ.iter().take(MAX_ITEMS) {
-            l.push(format!("- {}: {} — {} — si falla: {}", texto(i, "sistema"), cortar(&texto(i, "proposito"), 100), cortar(&texto(i, "detalle"), 120), cortar(&texto(i, "siFalla"), 100)));
+            l.push(format!("- {}: {} — {} — si falla: {}", texto(i, "sistema"), cortar(&texto(i, "proposito"), MAX_DISENO), cortar(&texto(i, "detalle"), MAX_DISENO), cortar(&texto(i, "siFalla"), MAX_DISENO)));
         }
     }
     if !decis.is_empty() {
         l.push("DECISIONES TÉCNICAS:".into());
         for x in decis.iter().take(MAX_ITEMS) {
-            l.push(format!("- {} — {}", cortar(&texto(x, "decision"), 140), cortar(&texto(x, "justificacion"), 140)));
+            l.push(format!("- {} — {}", cortar(&texto(x, "decision"), MAX_DISENO), cortar(&texto(x, "justificacion"), MAX_DISENO)));
         }
     }
     let mut t = l.join("\n");
@@ -145,9 +145,9 @@ pub fn bloque_diagramas(diagramas: Option<&str>) -> Option<String> {
         .iter()
         .filter_map(|x| {
             let codigo = x["codigo"].as_str().filter(|c| !c.trim().is_empty())?;
-            Some(format!("[{} — {}]\n{}", x["tipo"].as_str().unwrap_or("diagrama"), x["titulo"].as_str().unwrap_or("sin título"), cortar(codigo, 1800)))
+            Some(format!("[{} — {}]\n{}", x["tipo"].as_str().unwrap_or("diagrama"), x["titulo"].as_str().unwrap_or("sin título"), cortar(codigo, MAX_DISENO)))
         })
-        .take(6)
+        .take(100)
         .collect();
     if partes.is_empty() {
         None
@@ -275,11 +275,11 @@ mod pruebas {
     }
 
     #[test]
-    fn el_bloque_no_pasa_del_tope() {
+    fn el_diseno_llega_completo() {
         let muchas: Vec<String> = (0..40).map(|i| format!(r#"{{"id":"{i}","nombre":"Entidad{i}","atributos":"{}","relaciones":"{}"}}"#, "a".repeat(300), "r".repeat(300))).collect();
         let d = resumir(Some(&format!(r#"{{"entidades":[{}]}}"#, muchas.join(","))), None).unwrap();
-        assert!(d.texto.chars().count() < MAX_DISENO + 80);
-        assert!(d.texto.contains("diseño truncado"));
+        assert!(d.texto.contains("Entidad39") && d.texto.contains(&"a".repeat(300)));
+        assert!(!d.texto.contains("diseño truncado"));
     }
 
     #[test]

@@ -82,12 +82,12 @@ pub fn router() -> Router<AppState> {
         .route("/api/proyectos/{id}/suscripciones/{sub_id}/ejecutar", post(suscripcion_ejecutar))
 }
 
-const PRESUPUESTO_TOTAL: usize = 48_000;
+const PRESUPUESTO_TOTAL: usize = TOPE_COMPLETO;
 /// Al escribir o revisar documentos («completo») no se recorta nada; este techo solo evita pasarse de lo que el modelo puede leer.
 pub(crate) const TOPE_COMPLETO: usize = 600_000;
-const VENTANA_CHARS: usize = 14_000;
+const VENTANA_CHARS: usize = 200_000;
 const VENTANA_MIN: usize = 6;
-const VENTANA_MAX: usize = 40;
+const VENTANA_MAX: usize = 400;
 const GENERACION_MAX_MS: i64 = 4 * 60_000;
 const MAX_RESULTADO: usize = 6000;
 const MAX_RONDAS_HERRAMIENTAS: usize = 6;
@@ -743,7 +743,7 @@ async fn construir_contexto(st: &AppState, solucion_id: &str, sesion: Option<&Va
     .ok()
     .flatten()
     .and_then(|v| v.as_str().map(String::from));
-    let ctx = Ctx { sol: &sol, solucion_id, sesion_id: sesion.and_then(|s| s["id"].as_str()), resumen, usuario_id, consulta, posteriores: &post_json, excluir_doc: sesion.and_then(|s| s["excluirDoc"].as_str()).unwrap_or(""), pos: pos.as_ref(), corte: corte.as_deref(), completo: sesion.and_then(|s| s["completo"].as_bool()).unwrap_or(false) };
+    let ctx = Ctx { sol: &sol, solucion_id, sesion_id: sesion.and_then(|s| s["id"].as_str()), resumen, usuario_id, consulta, posteriores: &post_json, excluir_doc: sesion.and_then(|s| s["excluirDoc"].as_str()).unwrap_or(""), pos: pos.as_ref(), corte: corte.as_deref(), completo: true };
 
     let mut fuentes: Vec<Value> = vec![];
     struct Cand {
@@ -857,7 +857,7 @@ async fn contexto_obtener(State(st): State<AppState>, o: Opcional, Path(id): Pat
     };
     let ctx = construir_contexto(&st, &id, sesion.as_ref(), &u.id, None).await?.ok_or_else(|| no_encontrado("Proyecto"))?;
     Ok(Json(json!({
-        "fuentes": ctx.fuentes, "totalChars": ctx.total_chars, "presupuesto": 48000,
+        "fuentes": ctx.fuentes, "totalChars": ctx.total_chars, "presupuesto": TOPE_COMPLETO,
         "excluidas": sesion.as_ref().map(|s| s["fuentesExcluidas"].clone()).filter(|v| !v.is_null()).unwrap_or_else(|| json!([])),
     })))
 }
@@ -1466,8 +1466,8 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
         let mut conversacion: Vec<Value> = en_ventana.iter().map(|m| json!({ "role": m.rol, "content": m.contenido })).collect();
         // Una sesión de desarrollo itera muchas veces (editar, probar, corregir): más rondas, más tiempo y respuestas más largas.
         let (max_rondas, respuesta_max_ms) = if es_dev { (60usize, 45 * 60_000i64) } else { (if fase_sesion.is_some() { 12 } else { MAX_RONDAS_HERRAMIENTAS }, RESPUESTA_MAX_MS) };
-        let max_tokens: u32 = std::env::var("PROYECTOS_MAX_TOKENS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(3500);
-        let max_tokens = if es_dev || fase_sesion.is_some() { max_tokens.max(8000) } else { max_tokens };
+        let max_tokens: u32 = std::env::var("PROYECTOS_MAX_TOKENS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(16_000);
+        let max_tokens = if es_dev || fase_sesion.is_some() { max_tokens.max(16_000) } else { max_tokens };
         let sid = format!("proyecto-{sesion_id}");
         let mut herramientas: Vec<Value> = vec![];
         let mut documentos: Vec<Value> = vec![];
@@ -1505,7 +1505,7 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
                 Some(Value::Array(t))
             };
             let timeout = (restante.clamp(20_000, 150_000) / 1000) as u64;
-            let r = llm::call_open_code_chat(&st, &system, &conversacion, &sid, if reintento_length { max_tokens * 2 } else { max_tokens }, timeout, tools.as_ref()).await?;
+            let r = llm::call_open_code_chat(&st, &system, &conversacion, &sid, if reintento_length { (max_tokens * 2).min(32_000) } else { max_tokens }, timeout, tools.as_ref()).await?;
             if let Some(u) = &r.usage {
                 uso.prompt += u.prompt;
                 uso.cached += u.cached;

@@ -205,7 +205,7 @@ Devuelve SOLO el contenido del archivo, sin bloques de código ni texto alrededo
         let usuario_txt = format!(
             "Fase del proyecto: {fase}.\n\nCONVERSACIÓN DE LA SESIÓN (lo más reciente al final):\n{}\n\nCONTEXTO DEL PROYECTO:\n{}",
             if conversacion.trim().is_empty() { "(la sesión aún no tiene conversación)".to_string() } else { conversacion.clone() },
-            crate::routes::soluciones_ia::truncar(&ctx.texto, 22000)
+            crate::routes::soluciones_ia::truncar(&ctx.texto, super::TOPE_COMPLETO)
         );
         let texto = crate::llm::call_open_code(&st, &system, &usuario_txt, &format!("entregable-{id}-{clave}"), 8192, 150)
             .await
@@ -247,7 +247,7 @@ Devuelve SOLO un objeto JSON válido (sin markdown ni texto alrededor) con esta 
     let usuario_txt = format!(
         "Fase del proyecto: {fase}.\n\nCONVERSACIÓN DE LA SESIÓN (lo más reciente al final):\n{}\n\nCONTEXTO DEL PROYECTO:\n{}",
         if conversacion.trim().is_empty() { "(la sesión aún no tiene conversación)".to_string() } else { conversacion },
-        crate::routes::soluciones_ia::truncar(&ctx.texto, 22000)
+        crate::routes::soluciones_ia::truncar(&ctx.texto, super::TOPE_COMPLETO)
     );
     let usuario_txt = if capturas_disp.is_empty() { usuario_txt } else { format!("{usuario_txt}\n\nCAPTURAS DISPONIBLES para el campo «imagenes» (capturas reales de la aplicación): {}", capturas_disp.join(", ")) };
     let texto = crate::llm::call_open_code(&st, &system, &usuario_txt, &format!("entregable-{id}-{clave}"), 8192, 150)
