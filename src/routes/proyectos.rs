@@ -83,6 +83,8 @@ pub fn router() -> Router<AppState> {
 }
 
 const PRESUPUESTO_TOTAL: usize = 48_000;
+/// Al escribir o revisar documentos («completo») no se recorta nada; este techo solo evita pasarse de lo que el modelo puede leer.
+pub(crate) const TOPE_COMPLETO: usize = 600_000;
 const VENTANA_CHARS: usize = 14_000;
 const VENTANA_MIN: usize = 6;
 const VENTANA_MAX: usize = 40;
@@ -444,6 +446,7 @@ struct Ctx<'a> {
     pos: Option<&'a super::fases::Posicion>,
     /// Momento en que empezó el trabajo de fases posteriores (sesiones o documentos); lo creado desde entonces sin fase asignada no cuenta.
     corte: Option<&'a str>,
+    completo: bool,
 }
 
 /// `(texto, actualizado, nota)` de una fuente.
@@ -584,8 +587,8 @@ async fn construir_fuente(st: &AppState, clave: &str, c: &Ctx<'_>) -> Result<(St
         "documentos" => {
             let d = fetch_json(
                 &st.pool,
-                r#"SELECT COALESCE(jsonb_agg(to_jsonb(x) ORDER BY x."updatedAt" DESC), '[]'::jsonb) FROM (SELECT titulo, "faseClave", contenido, "updatedAt" FROM "ProyectoDocumento" WHERE "solucionId" = $1 AND btrim(contenido) <> '' AND "faseClave" NOT IN (SELECT jsonb_array_elements_text($2::text::jsonb)) AND ("faseClave" || ':' || "entregableClave") <> $3 ORDER BY "updatedAt" DESC LIMIT 12) x"#,
-                &[B::T(c.solucion_id.into()), B::T(c.posteriores.into()), B::T(c.excluir_doc.into())],
+                r#"SELECT COALESCE(jsonb_agg(to_jsonb(x) ORDER BY x."updatedAt" DESC), '[]'::jsonb) FROM (SELECT titulo, "faseClave", contenido, "updatedAt" FROM "ProyectoDocumento" WHERE "solucionId" = $1 AND btrim(contenido) <> '' AND "faseClave" NOT IN (SELECT jsonb_array_elements_text($2::text::jsonb)) AND ("faseClave" || ':' || "entregableClave") <> $3 ORDER BY "updatedAt" DESC LIMIT $4::int) x"#,
+                &[B::T(c.solucion_id.into()), B::T(c.posteriores.into()), B::T(c.excluir_doc.into()), B::I(if c.completo { 1000 } else { 12 })],
             )
             .await?;
             let docs = d.as_array().cloned().unwrap_or_default();
@@ -595,10 +598,10 @@ async fn construir_fuente(st: &AppState, clave: &str, c: &Ctx<'_>) -> Result<(St
                 let mut usado = 0usize;
                 let mut partes = vec![];
                 for x in &docs {
-                    if usado >= 8500 {
+                    if !c.completo && usado >= 8500 {
                         break;
                     }
-                    let t = corta(&documentos::a_texto(x["contenido"].as_str().unwrap_or("")), 2500);
+                    let t = corta(&documentos::a_texto(x["contenido"].as_str().unwrap_or("")), if c.completo { TOPE_COMPLETO } else { 2500 });
                     usado += t.chars().count();
                     partes.push(format!("### {} (fase {})\n{t}", x["titulo"].as_str().unwrap_or("Documento"), x["faseClave"].as_str().unwrap_or("")));
                 }
@@ -624,11 +627,11 @@ async fn construir_fuente(st: &AppState, clave: &str, c: &Ctx<'_>) -> Result<(St
                 let mut fuera = vec![];
                 for d in &docs {
                     let nombre = d["nombre"].as_str().unwrap_or("");
-                    if usado >= 8500 {
+                    if !c.completo && usado >= 8500 {
                         fuera.push(nombre.to_string());
                         continue;
                     }
-                    let t = corta(&d["texto"].as_str().unwrap_or("").replace('\n', " "), 3000);
+                    let t = corta(&d["texto"].as_str().unwrap_or("").replace('\n', " "), if c.completo { TOPE_COMPLETO } else { 3000 });
                     usado += t.chars().count();
                     partes.push(format!("- [{nombre}] {t}"));
                 }
@@ -740,7 +743,7 @@ async fn construir_contexto(st: &AppState, solucion_id: &str, sesion: Option<&Va
     .ok()
     .flatten()
     .and_then(|v| v.as_str().map(String::from));
-    let ctx = Ctx { sol: &sol, solucion_id, sesion_id: sesion.and_then(|s| s["id"].as_str()), resumen, usuario_id, consulta, posteriores: &post_json, excluir_doc: sesion.and_then(|s| s["excluirDoc"].as_str()).unwrap_or(""), pos: pos.as_ref(), corte: corte.as_deref() };
+    let ctx = Ctx { sol: &sol, solucion_id, sesion_id: sesion.and_then(|s| s["id"].as_str()), resumen, usuario_id, consulta, posteriores: &post_json, excluir_doc: sesion.and_then(|s| s["excluirDoc"].as_str()).unwrap_or(""), pos: pos.as_ref(), corte: corte.as_deref(), completo: sesion.and_then(|s| s["completo"].as_bool()).unwrap_or(false) };
 
     let mut fuentes: Vec<Value> = vec![];
     struct Cand {
@@ -788,7 +791,7 @@ async fn construir_contexto(st: &AppState, solucion_id: &str, sesion: Option<&Va
             continue;
         }
         let mut t = texto;
-        if t.chars().count() > def.max {
+        if !ctx.completo && t.chars().count() > def.max {
             let via = match doc_herramienta(def.clave) {
                 Some(n) => format!("leer_documento(nombre=\"{n}\")"),
                 None if def.clave == "backlog" => "consultar_backlog".to_string(),
@@ -810,7 +813,7 @@ async fn construir_contexto(st: &AppState, solucion_id: &str, sesion: Option<&Va
     let mut partes: Vec<String> = vec![];
     for c in &cand {
         let largo = c.texto.chars().count();
-        let restante = PRESUPUESTO_TOTAL.saturating_sub(usado);
+        let restante = (if ctx.completo { TOPE_COMPLETO } else { PRESUPUESTO_TOTAL }).saturating_sub(usado);
         let etiqueta = DEFS[c.def].etiqueta;
         if largo <= restante {
             usado += largo;
