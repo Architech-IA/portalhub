@@ -152,6 +152,7 @@ pub(super) async fn ejecutar(st: &AppState, nombre: &str, a: &Value, c: &CtxHerr
             Some(escribir(st, nombre, a, c).await)
         }
         "leer_documento_fase" => Some(leer_documento_fase(st, a, c).await),
+        "mostrar_artefacto" => Some("Tarjeta lista: aparece debajo de tu respuesta.".into()),
         "mostrar_documento" => {
             let clave = a["entregable"].as_str().unwrap_or("");
             let Some(fase) = a["fase"].as_str().filter(|f| !f.is_empty()).or(c.fase) else { return Some("Error: indica la fase del documento.".into()) };

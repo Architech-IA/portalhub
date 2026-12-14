@@ -870,6 +870,7 @@ static HERRAMIENTAS: LazyLock<Vec<Value>> = LazyLock::new(|| {
         json!({"type":"function","function":{"name":"listar_adjuntos_y_sesiones","description":"Lista los adjuntos y las sesiones del proyecto con sus ids, para poder leerlos con leer_adjunto y leer_sesion.","parameters":{"type":"object","properties":{}}}}),
         json!({"type":"function","function":{"name":"leer_adjunto","description":"Lee el texto de un adjunto (por partes). Acepta el id o parte del nombre.","parameters":{"type":"object","properties":{"adjunto":{"type":"string","description":"id o parte del nombre del adjunto"},"desde":{"type":"number","description":"Posición en caracteres; 0 por defecto"}},"required":["adjunto"]}}}),
         json!({"type":"function","function":{"name":"leer_sesion","description":"Lee la conversación de otra sesión del proyecto (por partes), incluyendo su resumen. No puede leer sesiones privadas de otras personas.","parameters":{"type":"object","properties":{"sesion_id":{"type":"string"},"desde":{"type":"number","description":"Posición en caracteres; 0 por defecto"}},"required":["sesion_id"]}}}),
+        json!({"type":"function","function":{"name":"mostrar_artefacto","description":"Le MUESTRA a la persona un artefacto del proyecto: debajo de tu respuesta aparece una tarjeta para abrirlo. No cambia nada. Úsala cuando pida ver o abrir el diagrama, el diseño técnico o modelo de datos, el PRD, el cronograma o los planes.","parameters":{"type":"object","properties":{"clave":{"type":"string","enum":["arquitectura","disenoTecnico","planEjecucion","cronograma","diagramas","planTrabajo","prd"]}},"required":["clave"]}}}),
         json!({"type":"function","function":{"name":"mostrar_documento","description":"Le MUESTRA a la persona un documento que ya existe: debajo de tu respuesta aparece una tarjeta para abrirlo. No cambia nada. Úsala cuando pida ver, abrir o mostrar un documento, y no copies su texto en el chat salvo que te lo pida.","parameters":{"type":"object","properties":{"entregable":{"type":"string","description":"clave del entregable"},"fase":{"type":"string","description":"solo si es de otra fase"}},"required":["entregable"]}}}),
         json!({"type":"function","function":{"name":"leer_documento_fase","description":"Documentos escritos en el portal (entregables: spec, acta, propuesta…). Sin argumentos lista los que existen; con «entregable» devuelve su texto exacto. Úsalo SIEMPRE antes de escribir o cambiar un documento.","parameters":{"type":"object","properties":{"entregable":{"type":"string"},"fase":{"type":"string","description":"clave de la fase; por defecto la de la sesión"},"desde":{"type":"number"}}}}}),
         json!({"type":"function","function":{"name":"leer_artefacto","description":"Contenido actual, con los ids, de un artefacto (arquitectura, disenoTecnico, cronograma o planEjecucion) y sus propuestas sin aceptar. Úsalo antes de proponer cambios.","parameters":{"type":"object","properties":{"clave":{"type":"string","enum":["arquitectura","disenoTecnico","cronograma","planEjecucion"]},"desde":{"type":"number"}},"required":["clave"]}}}),
@@ -936,7 +937,14 @@ async fn documento_texto(st: &AppState, solucion_id: &str, nombre: &str) -> Resu
 
 /// Documentos en los que la respuesta dejó una propuesta: el chat muestra una tarjeta por cada uno.
 fn anotar_documento(lista: &mut Vec<Value>, nombre: &str, args: &str, res: &str, fase: Option<&str>) {
-    if !matches!(nombre, "proponer_documento" | "editar_documento" | "mostrar_documento") || res.starts_with("Error") {
+    if res.starts_with("Error") {
+        return;
+    }
+    if matches!(nombre, "proponer_cambio_artefacto" | "proponer_prd" | "mostrar_artefacto") {
+        anotar_artefacto(lista, nombre, args);
+        return;
+    }
+    if !matches!(nombre, "proponer_documento" | "editar_documento" | "mostrar_documento") {
         return;
     }
     let Ok(a) = serde_json::from_str::<Value>(args) else { return };
@@ -948,6 +956,28 @@ fn anotar_documento(lista: &mut Vec<Value>, nombre: &str, args: &str, res: &str,
         Some(d) if propuesta => d["propuesta"] = json!(true),
         Some(_) => {}
         None => lista.push(json!({ "fase": fase, "clave": clave, "titulo": titulo, "propuesta": propuesta })),
+    }
+}
+
+/// Tarjeta para abrir un artefacto (diagrama, diseño técnico, PRD…): «fase» vacía y «artefacto» la distinguen de un documento.
+fn anotar_artefacto(lista: &mut Vec<Value>, nombre: &str, args: &str) {
+    let a = serde_json::from_str::<Value>(args).unwrap_or(Value::Null);
+    let clave = if nombre == "proponer_prd" { "prd" } else { a["clave"].as_str().unwrap_or("") };
+    let titulo = match clave {
+        "arquitectura" => "Diagrama de arquitectura",
+        "disenoTecnico" => "Diseño técnico y modelo de datos",
+        "planEjecucion" => "Plan de ejecución",
+        "cronograma" => "Cronograma",
+        "diagramas" => "Diagramas",
+        "planTrabajo" => "Plan de trabajo",
+        "prd" => "PRD",
+        _ => return,
+    };
+    let propuesta = nombre != "mostrar_artefacto";
+    match lista.iter_mut().find(|d| d["clave"] == clave && d["artefacto"] == true) {
+        Some(d) if propuesta => d["propuesta"] = json!(true),
+        Some(_) => {}
+        None => lista.push(json!({ "fase": "", "clave": clave, "titulo": titulo, "propuesta": propuesta, "artefacto": true })),
     }
 }
 
