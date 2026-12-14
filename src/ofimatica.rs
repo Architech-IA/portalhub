@@ -285,7 +285,8 @@ body{font-family:Helvetica,Arial,sans-serif;color:#1e293b;font-size:11pt;line-he
 h1{font-size:22pt;margin:0 0 14pt;color:#0f172a}
 h2{font-size:14pt;margin:20pt 0 6pt;color:#0f172a;border-bottom:1px solid #e2e8f0;padding-bottom:3pt}
 h3{font-size:11pt;margin:12pt 0 4pt;color:#334155}
-p{margin:0 0 7pt}ul{margin:0 0 8pt;padding-left:18pt}li{margin-bottom:2pt}
+p{margin:0 0 7pt;text-align:justify}ul{margin:0 0 8pt;padding-left:18pt}li{margin-bottom:2pt;text-align:justify}
+td p,td li{text-align:left}
 table{border-collapse:collapse;width:100%;margin:4pt 0 10pt;font-size:9.5pt}
 th{background:#f1f5f9;text-align:left;font-weight:700}
 th,td{border:1px solid #cbd5e1;padding:4pt 6pt;vertical-align:top}
@@ -358,7 +359,7 @@ const LOGO_PNG: &[u8] = include_bytes!("../assets/marca/logo.png");
 
 fn parrafo(t: &str, negrita: bool, medio_punto: u32, antes: u32) -> String {
     format!(
-        r#"<w:p><w:pPr><w:spacing w:before="{antes}" w:after="120"/></w:pPr><w:r><w:rPr>{}<w:sz w:val="{medio_punto}"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:spacing w:before="{antes}" w:after="120"/><w:jc w:val="both"/></w:pPr><w:r><w:rPr>{}<w:sz w:val="{medio_punto}"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
         if negrita { "<w:b/>" } else { "" },
         esc(t)
     )
@@ -405,7 +406,7 @@ fn titulo_seccion(t: &str) -> String {
 
 fn punto(t: &str) -> String {
     format!(
-        r#"<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="420"/></w:tabs><w:ind w:left="420" w:hanging="300"/><w:spacing w:after="80"/></w:pPr><w:r><w:rPr><w:color w:val="{NARANJA}"/><w:sz w:val="18"/></w:rPr><w:t>●</w:t></w:r><w:r><w:tab/></w:r><w:r><w:rPr><w:sz w:val="21"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="420"/></w:tabs><w:ind w:left="420" w:hanging="300"/><w:spacing w:after="80"/><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:color w:val="{NARANJA}"/><w:sz w:val="18"/></w:rPr><w:t>●</w:t></w:r><w:r><w:tab/></w:r><w:r><w:rPr><w:sz w:val="21"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
         esc(t)
     )
 }
