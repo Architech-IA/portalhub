@@ -940,9 +940,9 @@ fn anotar_documento(lista: &mut Vec<Value>, nombre: &str, args: &str, res: &str,
         return;
     }
     let Ok(a) = serde_json::from_str::<Value>(args) else { return };
-    // Solo mostrar puede apuntar a otra fase; las propuestas van siempre a la de la sesión.
+    // La fase puede venir en los argumentos (una fase anterior); si la herramienta la rechazó, el resultado es un error y no llega acá.
     let propuesta = nombre != "mostrar_documento";
-    let Some(fase) = a["fase"].as_str().filter(|f| !propuesta && !f.is_empty()).or(fase) else { return };
+    let Some(fase) = a["fase"].as_str().filter(|f| !f.is_empty()).or(fase) else { return };
     let (Some(clave), Some(titulo)) = (a["entregable"].as_str(), res.split_once('«').and_then(|(_, r)| r.split_once('»')).map(|(t, _)| t)) else { return };
     match lista.iter_mut().find(|d| d["clave"] == clave && d["fase"] == fase) {
         Some(d) if propuesta => d["propuesta"] = json!(true),
