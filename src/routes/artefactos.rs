@@ -26,6 +26,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/soluciones/{id}/artefactos", get(listar))
         .route("/api/soluciones/{id}/artefactos/{clave}/estado", put(cambiar_estado))
+        .route("/api/soluciones/{id}/artefactos/{clave}/reiniciar", post(reiniciar))
         .route("/api/soluciones/{id}/artefactos/{clave}/versiones", get(versiones_listar))
         .route("/api/soluciones/{id}/artefactos/{clave}/versiones/{version}", get(version_obtener))
         .route("/api/soluciones/{id}/artefactos/{clave}/comentarios", get(comentarios_listar).post(comentario_crear))
@@ -216,6 +217,33 @@ async fn cambiar_estado(State(st): State<AppState>, sesion: Session, Path((id, c
 }
 
 // ═══════════════════════════ Versiones ═══════════════════════════
+/// Vacía el diagrama de arquitectura o el modelo de datos para rehacerlo; lo que había queda en las versiones.
+async fn reiniciar(State(st): State<AppState>, sesion: Session, Path((id, clave)): Path<(String, String)>) -> ApiResult<Json<Value>> {
+    sesion.require_user()?;
+    if !matches!(clave.as_str(), "arquitectura" | "disenoTecnico") {
+        return Err(ApiError::bad_request("Solo se pueden reiniciar el diagrama y el modelo de datos"));
+    }
+    let (viejo, _) = actualizar_columna(&st, &id, &clave, |viejo| {
+        if clave == "arquitectura" {
+            return Ok(json!({ "nodes": [], "connections": [] }).to_string());
+        }
+        let mut d = parse_o_texto(viejo);
+        if !d.is_object() {
+            return Ok(viejo.to_string());
+        }
+        if d["estadoDocumento"] == "APROBADO" {
+            return Err(ApiError::bad_request("El diseño técnico está aprobado: reábrelo antes de rehacer el modelo de datos"));
+        }
+        d["entidades"] = json!([]);
+        Ok(d.to_string())
+    })
+    .await?;
+    if !viejo.trim().is_empty() {
+        guardar_version(&st, &id, &clave, &viejo, "Antes de rehacerlo", &nombre_de(&sesion)).await;
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
 async fn versiones_listar(State(st): State<AppState>, sesion: Session, Path((id, clave)): Path<(String, String)>) -> ApiResult<Json<Value>> {
     sesion.require_user()?;
     clave_valida(&clave)?;
