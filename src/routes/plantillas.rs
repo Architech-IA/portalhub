@@ -679,7 +679,19 @@ async fn historial(State(st): State<AppState>, _se: Session, Path(codigo): Path<
         &[B::T(codigo.into())],
     )
     .await?;
-    Ok(Json(h))
+    // Lo que pasó en los proyectos que usan esta plantilla (avances, retrocesos, ventas): se ve junto a sus cambios.
+    let m = fetch_json(
+        &st.pool,
+        r#"SELECT COALESCE(jsonb_agg(jsonb_build_object('tipo', 'proyecto', 'id', m.id, 'proyecto', m.nombre, 'fase', m.fase, 'accion', m.accion, 'nota', m.nota, 'usuario', m."usuarioNombre", 'en', m."createdAt") ORDER BY m."createdAt" DESC), '[]'::jsonb)
+             FROM (SELECT h.*, s.name AS nombre FROM "ProyectoFaseHistorial" h
+                     JOIN "ProyectoFase" p ON p."solucionId" = h."solucionId" AND p.plantilla = $1
+                     JOIN "Solucion" s ON s.id = h."solucionId" ORDER BY h."createdAt" DESC LIMIT 200) m"#,
+        &[B::T(codigo.into())],
+    )
+    .await?;
+    let mut todo = h.as_array().cloned().unwrap_or_default();
+    todo.extend(m.as_array().cloned().unwrap_or_default());
+    Ok(Json(Value::Array(todo)))
 }
 
 #[cfg(test)]
