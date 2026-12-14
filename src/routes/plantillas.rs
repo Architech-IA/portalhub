@@ -683,7 +683,7 @@ async fn historial(State(st): State<AppState>, _se: Session, Path(codigo): Path<
     let m = fetch_json(
         &st.pool,
         r#"SELECT COALESCE(jsonb_agg(jsonb_build_object('tipo', 'proyecto', 'id', m.id, 'proyecto', m.nombre, 'fase', m.fase, 'accion', m.accion, 'nota', m.nota, 'usuario', m."usuarioNombre", 'en', m."createdAt") ORDER BY m."createdAt" DESC), '[]'::jsonb)
-             FROM (SELECT h.*, s.name AS nombre FROM "ProyectoFaseHistorial" h
+             FROM (SELECT h.*, s.nombre AS nombre FROM "ProyectoFaseHistorial" h
                      JOIN "ProyectoFase" p ON p."solucionId" = h."solucionId" AND p.plantilla = $1
                      JOIN "Solucion" s ON s.id = h."solucionId" ORDER BY h."createdAt" DESC LIMIT 200) m"#,
         &[B::T(codigo.into())],
