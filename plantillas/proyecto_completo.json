@@ -480,7 +480,7 @@
         {
           "clave": "esbozo_arquitectura",
           "titulo": "Esbozo de arquitectura del MVP",
-          "ayuda": "Al menos un componente en el diagrama de arquitectura.",
+          "ayuda": "Un diagrama de arquitectura con sus componentes y al menos una entidad en el modelo de datos (Diseño técnico).",
           "verifica": {
             "tipo": "arquitectura", "modelo": true,
             "min": 1
