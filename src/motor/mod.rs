@@ -16,6 +16,7 @@ pub mod lead;
 pub mod mapa;
 pub mod repo;
 pub mod pruebas;
+pub mod probador_visual;
 pub mod diseno_ui;
 pub mod seguridad;
 pub mod spec_export;
@@ -43,6 +44,7 @@ pub fn router(st: AppState) -> Router<AppState> {
         .route("/api/infra/estado", post(infra_estado))
         .route("/api/infra/accion", post(infra_accion))
         .route("/api/infra/topes", post(infra_topes))
+        .route("/api/probador", post(probador))
         .route("/api/executor/dispatch", post(dispatch))
         .route("/api/executor/dispatch-chain", post(dispatch_chain))
         .route("/api/executor/complete", post(complete))
@@ -458,9 +460,22 @@ fn corto500(e: String) -> String {
     e.chars().take(500).collect()
 }
 
+async fn probador(State(st): State<AppState>, Json(b): Json<Value>) -> Response {
+    match probador_visual::lanzar(&st, b["solucionId"].as_str().unwrap_or("")).await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => json_err(StatusCode::BAD_REQUEST, corto500(e)),
+    }
+}
+
 async fn proyecto_deploy(State(st): State<AppState>, Path(id): Path<String>) -> Response {
     match despliegue::desplegar(&st, &id).await {
-        Ok(r) => Json(r).into_response(),
+        Ok(r) => {
+            // La demo recién desplegada se prueba sola (si el proyecto tiene spec de la demo).
+            if let Err(e) = probador_visual::lanzar(&st, &id).await {
+                tracing::info!("[probador] no se probó tras el despliegue: {e}");
+            }
+            Json(r).into_response()
+        }
         Err(e) => json_err(StatusCode::BAD_REQUEST, corto500(e)),
     }
 }

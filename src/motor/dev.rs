@@ -522,7 +522,7 @@ fn dir_capturas(sid: &str) -> PathBuf {
     PathBuf::from(DIR_CAPTURAS).join(corto(sid))
 }
 
-fn node_bin() -> String {
+pub(super) fn node_bin() -> String {
     std::fs::read_dir("/root/.nvm/versions/node")
         .ok()
         .and_then(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path().join("bin/node")).find(|p| p.exists()))

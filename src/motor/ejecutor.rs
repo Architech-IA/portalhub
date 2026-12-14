@@ -185,6 +185,13 @@ pub async fn construir_contexto(st: &AppState, tarea: &str) -> R<String> {
         }
     }
 
+    if let Some(sid) = so(&t, "solId").or_else(|| so(&t, "solucionDirecta")) {
+        let estilo = crate::routes::proyectos::estilo_para_prompt(st, &sid).await;
+        if !estilo.is_empty() {
+            estable.push(estilo.trim().to_string());
+        }
+    }
+
     let consejo = fetch_json(
         &st.pool,
         r#"SELECT COALESCE(jsonb_agg(jsonb_build_object('agentSlug', x."agentSlug", 'content', x.content) ORDER BY x."createdAt" DESC), '[]'::jsonb) FROM

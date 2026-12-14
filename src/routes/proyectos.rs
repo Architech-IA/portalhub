@@ -62,6 +62,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}/revision/responder", post(documentos::revision::responder))
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}/revision/conversar", post(documentos::revision::conversar))
         .route("/api/proyectos/{id}/estilo", get(estilo::obtener).put(estilo::guardar))
+        .route("/api/proyectos/{id}/probador", get(probador::obtener).post(probador::probar))
+        .route("/api/proyectos/{id}/probador/corregir", post(probador::corregir))
         .route("/api/proyectos/{id}/documentos", get(documentos::listar))
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}", get(documentos::obtener).put(documentos::guardar))
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}/config", axum::routing::put(documentos::configurar))
@@ -127,6 +129,12 @@ async fn sesion_visible(st: &AppState, solucion_id: &str, sesion_id: &str, u: &U
 
 mod documentos;
 mod estilo;
+mod probador;
+
+/// El Estilo visual del proyecto, para el Motor (Atlas y el probador visual).
+pub(crate) async fn estilo_para_prompt(st: &AppState, solucion: &str) -> String {
+    estilo::para_prompt(st, solucion).await
+}
 mod generados;
 mod ia;
 
