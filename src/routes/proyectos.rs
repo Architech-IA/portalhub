@@ -60,6 +60,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/proyectos/{id}/entregables/{fase}/{clave}/archivo", post(generados::subir))
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}/revision", get(documentos::revision::obtener).post(documentos::revision::iniciar))
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}/revision/responder", post(documentos::revision::responder))
+        .route("/api/proyectos/{id}/documentos/{fase}/{clave}/revision/conversar", post(documentos::revision::conversar))
         .route("/api/proyectos/{id}/estilo", get(estilo::obtener).put(estilo::guardar))
         .route("/api/proyectos/{id}/documentos", get(documentos::listar))
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}", get(documentos::obtener).put(documentos::guardar))
