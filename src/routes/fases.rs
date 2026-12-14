@@ -299,7 +299,12 @@ fn evaluar_requerido(r: &Value, lead_status: &str, ctx: &Value, fase: &str) -> V
             artefacto = Some("arquitectura");
             let n = ctx["arquitecturaNodos"].as_i64().unwrap_or(0);
             let m = v["min"].as_i64().unwrap_or(1);
-            (n >= m, format!("{n} componente(s) en el diagrama (mínimo {m})"))
+            if v["modelo"] == true {
+                let e = ctx["entidades"].as_i64().unwrap_or(0);
+                (n >= m && e >= 1, format!("{n} componente(s) en el diagrama (mínimo {m}) · {e} entidad(es) en el modelo de datos (mínimo 1)"))
+            } else {
+                (n >= m, format!("{n} componente(s) en el diagrama (mínimo {m})"))
+            }
         }
         "propuesta" => {
             let buenos: Vec<&str> = v["estados"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
@@ -577,6 +582,7 @@ async fn contexto_recursos(st: &AppState, sol: &str, lead_id: Option<&str>) -> R
         "solucionId": sol, "leadId": lead_id, "repositorio": s["repositorio"], "deployUrl": s["deployUrl"], "deployStatus": s["deployStatus"],
         "adjuntos": s["adjuntos"], "tareas": s["tareas"],
         "arquitecturaNodos": s["arquitectura"].as_str().and_then(|a| serde_json::from_str::<Value>(a).ok()).and_then(|a| a["nodes"].as_array().map(|n| n.len())).unwrap_or(0),
+        "entidades": s["diseno"].as_str().and_then(|a| serde_json::from_str::<Value>(a).ok()).and_then(|a| a["entidades"].as_array().map(|n| n.len())).unwrap_or(0),
         "prd": estado_documento(s["prd"].as_str()), "diseno": estado_documento(s["diseno"].as_str()), "plan": estado_documento(s["plan"].as_str()),
         "leadHub": {}, "notas": {}, "propuestas": [], "reuniones": 0,
     });

@@ -482,7 +482,7 @@
           "titulo": "Esbozo de arquitectura del MVP",
           "ayuda": "Al menos un componente en el diagrama de arquitectura.",
           "verifica": {
-            "tipo": "arquitectura",
+            "tipo": "arquitectura", "modelo": true,
             "min": 1
           },
           "formato": "diagrama"
