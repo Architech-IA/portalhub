@@ -271,11 +271,6 @@ fn evaluar_requerido(r: &Value, lead_status: &str, ctx: &Value, fase: &str) -> V
     let clave = r["clave"].as_str().unwrap_or_default();
     let mut artefacto: Option<&str> = None;
     let (ok, detalle): (bool, String) = match tipo {
-        "nota_lead" => {
-            let _ = lead_status;
-            let n = ctx["notas"][fase]["chars"].as_i64().unwrap_or(0);
-            if n > 0 { (true, "Hay notas de la fase en el proyecto".into()) } else { (false, "Sin notas de esta fase en el proyecto".into()) }
-        }
         "reunion_lead" => {
             let n = ctx["reuniones"].as_i64().unwrap_or(0);
             if n > 0 { (true, format!("{n} reunión(es) registradas en el lead")) } else { (false, "Ninguna reunión registrada en el lead".into()) }
@@ -350,7 +345,7 @@ fn evaluar_requerido(r: &Value, lead_status: &str, ctx: &Value, fase: &str) -> V
         _ => (ok, detalle),
     };
     let m = &ctx["manuales"][fase][clave];
-    let es_manual = !matches!(tipo, "nota_lead" | "reunion_lead" | "documento" | "documento_fase" | "arquitectura" | "propuesta" | "tareas" | "despliegue" | "lead_registrado" | "ficha_cliente" | "ficha_contacto");
+    let es_manual = !matches!(tipo, "reunion_lead" | "documento" | "documento_fase" | "arquitectura" | "propuesta" | "tareas" | "despliegue" | "lead_registrado" | "ficha_cliente" | "ficha_contacto");
     json!({
         "clave": clave, "titulo": r["titulo"], "ayuda": r["ayuda"], "estructura": r["estructura"], "tipo": tipo, "formato": r["formato"].as_str().unwrap_or_else(|| super::plantillas::formato_automatico(tipo)), "ok": ok, "detalle": detalle, "manual": es_manual, "artefacto": artefacto,
         "evidencia": if es_manual { m["evidencia"].clone() } else { Value::Null }, "por": if es_manual { m["por"].clone() } else { Value::Null }, "en": if es_manual { m["en"].clone() } else { Value::Null },
@@ -500,6 +495,7 @@ fn resolver_recursos(fase: &Value, ctx: &Value) -> Vec<Value> {
     let hub = |seccion: &str| format!("/solutions/pilots/{sol}?seccion={seccion}");
     recursos
         .iter()
+        .filter(|r| r["tipo"] != "LEAD_HUB")
         .map(|r| {
             let tipo = r["tipo"].as_str().unwrap_or_default();
             let (estado, nivel, href, panel): (String, &str, Option<String>, Option<&str>) = match tipo {
@@ -559,7 +555,7 @@ fn resolver_recursos(fase: &Value, ctx: &Value) -> Vec<Value> {
                 }
                 _ => ("".into(), "vacio", None, None),
             };
-            json!({ "tipo": tipo, "etiqueta": if tipo == "LEAD_HUB" { json!("Notas de la fase") } else { r["etiqueta"].clone() }, "descripcion": if tipo == "LEAD_HUB" { json!("Lo escrito y los archivos de esta fase, dentro del proyecto.") } else { r["descripcion"].clone() }, "estado": estado, "nivel": nivel, "href": href, "panel": panel })
+            json!({ "tipo": tipo, "etiqueta": r["etiqueta"], "descripcion": r["descripcion"], "estado": estado, "nivel": nivel, "href": href, "panel": panel })
         })
         .collect()
 }
@@ -728,12 +724,11 @@ async fn filas_actividades(st: &AppState, sol: &str) -> Vec<Value> {
     }
 }
 
-/// Dónde deja su resultado una actividad: «nota» (la nota de la fase) o la clave del artefacto, según cómo se verifica su entregable.
+/// Dónde deja su resultado una actividad: un documento de la fase o la clave del artefacto, según cómo se verifica su entregable.
 fn destino_actividad(plantilla: &str, fase: &str, act: &Value) -> Option<String> {
     let e = entregable_de_actividad(plantilla, fase, act)?;
     let r = requeridos_de_fase(plantilla, fase).into_iter().find(|r| r["clave"] == e.as_str())?;
     match r["verifica"]["tipo"].as_str()? {
-        "nota_lead" => Some("nota".into()),
         "ficha_cliente" => Some("ficha".into()),
         "documento" => r["verifica"]["clave"].as_str().map(String::from),
         "documento_fase" => Some("documento".into()),
@@ -1787,12 +1782,7 @@ mod tests {
             "propuestas": [{ "id": "P9", "status": "SENT" }],
         });
         let f = |c: &str| lista(&BASE)[indice(&BASE, c).unwrap()].clone();
-        let r = resolver_recursos(&f("identificacion"), &ctx);
-        assert!(r[0]["href"].is_null(), "las notas viven en la propia fase");
-        assert_eq!(r[0]["nivel"], "ok");
-        assert!(r[0]["estado"].as_str().unwrap().contains("1 archivo"));
-        let contacto = resolver_recursos(&f("contacto"), &ctx);
-        assert_eq!(contacto[0]["nivel"], "vacio", "una etapa sin nota se dice");
+        assert!(resolver_recursos(&f("identificacion"), &ctx).iter().all(|x| x["tipo"] != "LEAD_HUB"), "las notas de la fase ya no se ofrecen");
         let prop = resolver_recursos(&f("propuesta"), &ctx);
         assert_eq!(prop[0]["href"], "/proposals/P9");
         assert!(prop[0]["estado"].as_str().unwrap().contains("Enviada"));
@@ -1810,8 +1800,6 @@ mod tests {
         assert!(demo.iter().any(|r| r["tipo"] == "HUB_ARQUITECTURA") && demo.iter().any(|r| r["tipo"] == "HUB_DISENO"));
         assert!(f("demo")["actividades"].as_array().unwrap().iter().any(|a| a["clave"] == "esbozo_arquitectura"));
         assert!(f("construccion")["actividades"].as_array().unwrap().iter().any(|a| a["clave"] == "actualizar_diseno"));
-        let sin_lead = resolver_recursos(&f("identificacion"), &json!({ "solucionId": "S1", "leadId": null }));
-        assert_eq!(sin_lead[0]["estado"], "Sin notas todavía", "las notas son del proyecto: no dependen del lead");
         assert!(estado_documento(Some("{}"))["tiene"] == false && estado_documento(Some("no es json"))["tiene"] == false);
     }
 
@@ -1858,7 +1846,7 @@ mod tests {
 
     #[test]
     fn cada_fase_exige_al_menos_un_entregable_valido_y_se_evalua() {
-        let tipos = ["nota_lead", "reunion_lead", "documento", "documento_fase", "arquitectura", "propuesta", "tareas", "despliegue", "lead_registrado", "ficha_cliente", "ficha_contacto", "manual"];
+        let tipos = ["reunion_lead", "documento", "documento_fase", "arquitectura", "propuesta", "tareas", "despliegue", "lead_registrado", "ficha_cliente", "ficha_contacto", "manual"];
         for cod in ["PROYECTO_COMPLETO", "INICIATIVA_INTERNA"] {
             for fase in lista(plantilla_por_codigo(cod)) {
                 let clave = fase["clave"].as_str().unwrap();
@@ -1885,6 +1873,14 @@ mod tests {
             "manuales": { "arranque": { "acta_arranque": { "ok": true, "por": "x", "en": "hoy", "evidencia": "enlace" }, "revisar_mvp": { "ok": true, "por": "x", "en": "hoy", "evidencia": "enlace" } }, "diagnostico": { "reunion_diagnostico": { "ok": true, "por": "x", "en": "hoy", "evidencia": "enlace" } } },
             "ficha": { "ok": 11, "total": 11, "faltan": [], "okEsencial": 5, "totalEsencial": 5, "faltanEsenciales": [] },
         });
+        let mut ctx = ctx;
+        for fase in ["diagnostico", "propuesta", "arranque"] {
+            for r in requeridos_de_fase("PROYECTO_COMPLETO", fase) {
+                if r["verifica"]["tipo"] == "documento_fase" {
+                    ctx["docs"][fase][r["clave"].as_str().unwrap()] = json!({ "chars": 100, "version": 1 });
+                }
+            }
+        }
         let v = requeridos_vista(&ctx, "diagnostico", "DIAGNOSIS");
         assert!(v.iter().all(|x| x["ok"] == true), "diagnóstico debería cumplirse: {v:?}");
         assert!(requeridos_vista(&ctx, "propuesta", "PROPOSAL_SENT").iter().all(|x| x["ok"] == true));

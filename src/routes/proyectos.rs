@@ -1301,7 +1301,7 @@ async fn texto_del_rol(st: &AppState, se: &Value) -> Option<String> {
         None => String::new(),
     };
     Some(format!(
-        "ROL DE ESTA SESIÓN: «{}» (fase {fase}).\nObjetivo: {}\nResultado esperado: {}\nArtefactos que suele tocar: {}.\nLista de cierre (lo que debe quedar hecho):\n{}{entregables}\nMantén la conversación orientada a este objetivo. Cuando salgan acuerdos, datos del cliente o decisiones que valga la pena conservar, sugiere a la persona pulsar «Guardar en notas» para dejarlos en las notas de la fase. Cuando el avance lo permita, di qué puntos de la lista de cierre ya se cumplieron y cuáles faltan, y sugiere a la persona marcarlos o cerrar la sesión.",
+        "ROL DE ESTA SESIÓN: «{}» (fase {fase}).\nObjetivo: {}\nResultado esperado: {}\nArtefactos que suele tocar: {}.\nLista de cierre (lo que debe quedar hecho):\n{}{entregables}\nMantén la conversación orientada a este objetivo. Cuando salgan acuerdos, datos del cliente o decisiones que valga la pena conservar, propón dejarlos en el documento del entregable que corresponda. Cuando el avance lo permita, di qué puntos de la lista de cierre ya se cumplieron y cuáles faltan, y sugiere a la persona marcarlos o cerrar la sesión.",
         r["titulo"].as_str().unwrap_or(""), r["objetivo"].as_str().unwrap_or(""), r["resultado"].as_str().unwrap_or(""), artefactos.join(", "), cierre.join("\n")
     ))
 }

@@ -103,20 +103,6 @@ async fn instancia(st: &AppState, id: &str, sol: &Value, t: &Value) -> Result<Va
             )
             .await?;
             let existe = r["n"].as_i64().unwrap_or(0) > 0;
-            if !existe {
-                // Muchos entregables de preventa viven dentro de la nota de su fase (acta, briefing...): se cuentan como presentes, sin versión.
-                if let Some(fd) = t["faseDuena"].as_str() {
-                    let nota = fetch_json_opt(
-                        &st.pool,
-                        r#"SELECT jsonb_build_object('actualizado', "updatedAt") FROM "ProyectoNota" WHERE "solucionId" = $1 AND fase = $2 AND btrim(COALESCE(contenido, '')) <> ''"#,
-                        &[B::T(id.into()), B::T(fd.into())],
-                    )
-                    .await?;
-                    if let Some(n) = nota {
-                        return Ok(json!({ "soporte": true, "existe": true, "estado": "EN_NOTA_DE_FASE", "version": Value::Null, "actualizado": n["actualizado"] }));
-                    }
-                }
-            }
             let estado = if !existe { "SIN_CONTENIDO" } else if r["pendiente"].as_bool().unwrap_or(false) { "EN_REVISION" } else { "VIGENTE" };
             Ok(json!({ "soporte": true, "existe": existe, "estado": estado, "version": r["version"].as_i64().unwrap_or(0), "actualizado": r["actualizado"] }))
         }
