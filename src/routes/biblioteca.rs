@@ -120,10 +120,26 @@ fn mejores<'a>(fichas: &'a [Value], tipo: &str, texto: &str, area: &str, n: usiz
     c.into_iter().take(n).map(|(_, f)| f).collect()
 }
 
+/// Nombre de plantilla que la persona fijó en la tarea con una línea «Plantilla: <nombre>» (sin distinguir mayúsculas).
+pub(crate) fn plantilla_pedida(texto: &str) -> Option<String> {
+    for l in texto.lines() {
+        let t = l.trim().trim_start_matches(|c: char| c == '-' || c == '*' || c == ' ');
+        let bajo = t.to_lowercase();
+        if let Some(resto) = bajo.strip_prefix("plantilla:") {
+            let n: String = resto.trim().trim_matches(|c: char| c == '«' || c == '»' || c == '`' || c == '"').chars().take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-' || *c == '_').collect();
+            if nombre_valido(&n) {
+                return Some(n);
+            }
+        }
+    }
+    None
+}
+
 /// Bloque de contexto para una tarea de interfaz (o `None` si la tarea no toca interfaz o no hay biblioteca).
 pub async fn bloque_para_tarea(st: &AppState, solucion_id: Option<&str>, titulo: &str, descripcion: &str, area: &str) -> Option<String> {
     let texto = format!("{titulo} {descripcion}");
-    if !es_de_interfaz(&texto) {
+    let fijada = plantilla_pedida(descripcion);
+    if fijada.is_none() && !es_de_interfaz(&texto) {
         return None;
     }
     let todas = fichas();
@@ -142,10 +158,21 @@ pub async fn bloque_para_tarea(st: &AppState, solucion_id: Option<&str>, titulo:
             }
         }
     }
-    for f in mejores(&todas, "plantillas-ui", &texto, area, 1) {
+    // Si la persona fijó la plantilla en la tarea, manda sobre la elegida por palabras clave.
+    let elegidas: Vec<Value> = match &fijada {
+        Some(n) => match todas.iter().find(|f| f["tipo"] == "plantillas-ui" && f["nombre"] == n.as_str()) {
+            Some(f) => vec![f.clone()],
+            None => {
+                partes.push(format!("AVISO: la tarea pide la plantilla «{n}» pero no existe en la biblioteca. Mira las disponibles con la herramienta consultar_plantilla y elige la que mejor encaje."));
+                mejores(&todas, "plantillas-ui", &texto, area, 1).into_iter().cloned().collect()
+            }
+        },
+        None => mejores(&todas, "plantillas-ui", &texto, area, 1).into_iter().cloned().collect(),
+    };
+    for f in elegidas {
         let n = f["nombre"].as_str().unwrap_or("");
         if let Some(c) = texto_de("plantillas-ui", n, "README.md") {
-            partes.push(format!("PLANTILLA DE PANEL «{n}» ({}): úsala como punto de partida, adaptada a los datos de la tarea\n{}", f["descripcion"].as_str().unwrap_or(""), corto(&c, PRESUPUESTO_PLANTILLA)));
+            partes.push(format!("PLANTILLA DE PANEL «{n}» ({}){}: úsala como punto de partida, adaptada a los datos de la tarea\n{}", f["descripcion"].as_str().unwrap_or(""), if fijada.is_some() { " — la fijó una persona en la tarea, respétala" } else { "" }, corto(&c, PRESUPUESTO_PLANTILLA)));
         }
     }
     for f in mejores(&todas, "skills", &texto, area, 2) {
@@ -157,7 +184,7 @@ pub async fn bloque_para_tarea(st: &AppState, solucion_id: Option<&str>, titulo:
     if partes.is_empty() {
         return None;
     }
-    Some(format!("=== BIBLIOTECA DE DISEÑO (solo si la tarea toca interfaz) ===\nLo de abajo es un resumen. Para el detalle completo o para otras skills usa tú la herramienta consultar_skill.\n{}", partes.join("\n\n")))
+    Some(format!("=== BIBLIOTECA DE DISEÑO (solo si la tarea toca interfaz) ===\nLo de abajo es un resumen. Para el detalle completo o para otras skills usa tú la herramienta consultar_skill; para ver o leer otras plantillas de panel, consultar_plantilla.\n{}", partes.join("\n\n")))
 }
 
 /// Colores (#rrggbb en minúscula) del sistema de diseño elegido para el proyecto (vacío si no eligió ninguno).
@@ -243,6 +270,14 @@ async fn sistema_fijar(State(st): State<AppState>, sesion: Session, Path(id): Pa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lee_la_plantilla_fijada_en_la_tarea() {
+        assert_eq!(plantilla_pedida("Pantalla de pólizas\nPlantilla: kanban\nmás texto"), Some("kanban".into()));
+        assert_eq!(plantilla_pedida("- plantilla: «Tabla-Filtros»"), Some("tabla-filtros".into()));
+        assert_eq!(plantilla_pedida("Usa una plantilla bonita"), None);
+        assert_eq!(plantilla_pedida("Plantilla: ../etc"), None);
+    }
 
     #[test]
     fn reconoce_tareas_de_interfaz() {

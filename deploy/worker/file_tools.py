@@ -494,6 +494,33 @@ def consultar_skill(nombre: str = '', referencia: str = '') -> str:
     return texto + extra
 
 
+def consultar_plantilla(nombre: str = '') -> str:
+    """Sin nombre: lista las plantillas de panel. Con nombre: su guia y codigo de partida."""
+    base = os.path.join(BIBLIOTECA_DIR, 'plantillas-ui')
+    if not os.path.isdir(base):
+        return 'ERROR: la biblioteca de plantillas no esta disponible en este servidor.'
+    nombre = (nombre or '').strip()
+    if not nombre:
+        filas = []
+        for n in sorted(os.listdir(base)):
+            ficha = os.path.join(base, n, 'FICHA.json')
+            if not _NOMBRE_OK.match(n) or not os.path.isfile(ficha):
+                continue
+            try:
+                f = json.load(open(ficha, encoding='utf-8'))
+            except Exception:
+                f = {}
+            filas.append(f"- {n}: {f.get('descripcion') or ''} (usar para: {f.get('cuandoUsar') or ''})")
+        return 'Plantillas de panel disponibles (pide una con nombre para leerla):\n' + '\n'.join(filas) if filas else 'No hay plantillas instaladas.'
+    if not _NOMBRE_OK.match(nombre):
+        return 'ERROR: nombre de plantilla no valido.'
+    ruta = os.path.join(base, nombre, 'README.md')
+    if not os.path.isfile(ruta):
+        return f'ERROR: no existe la plantilla "{nombre}". Llama sin argumentos para ver la lista.'
+    texto = open(ruta, encoding='utf-8', errors='replace').read()
+    return texto[:MAX_SKILL_CHARS] + ('\n[...recortado]' if len(texto) > MAX_SKILL_CHARS else '')
+
+
 TOOL_SCHEMAS = [
     {
         'type': 'function',
@@ -633,6 +660,19 @@ TOOL_SCHEMAS = [
     {
         'type': 'function',
         'function': {
+            'name': 'consultar_plantilla',
+            'description': (
+                'Consulta las plantillas de panel de la biblioteca (solo lectura): dashboard, tabla con filtros, detalle, '
+                'formulario, login, menu lateral + contenido, kanban, wizard por pasos. Sin argumentos lista todas con cuando '
+                'usarlas; con nombre devuelve su guia y codigo de partida. Usala al construir una pantalla para elegir el patron '
+                'que mejor encaje. Si la tarea dice "Plantilla: <nombre>", esa la fijo una persona y debes usarla.'
+            ),
+            'parameters': {'type': 'object', 'properties': {'nombre': {'type': 'string', 'description': 'Nombre de la plantilla (opcional).'}}},
+        },
+    },
+    {
+        'type': 'function',
+        'function': {
             'name': 'run_command',
             'description': (
                 'Ejecuta UN comando de una lista blanca fija dentro del repositorio: instalar '
@@ -673,6 +713,8 @@ def execute_tool(name: str, args: dict) -> str:
             return delete_file(args['rel_path'])
         if name == 'move_file':
             return move_file(args['rel_from'], args['rel_to'])
+        if name == 'consultar_plantilla':
+            return consultar_plantilla(args.get('nombre', ''))
         if name == 'consultar_skill':
             return consultar_skill(args.get('nombre', ''), args.get('referencia', ''))
         if name == 'run_command':

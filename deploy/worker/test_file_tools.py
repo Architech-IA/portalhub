@@ -281,3 +281,15 @@ def test_consultar_skill(tmp_path, monkeypatch):
     assert ft.execute_tool('consultar_skill', {'nombre': 'demo', 'referencia': 'Uno'}) == 'detalle uno'
     assert ft.execute_tool('consultar_skill', {'nombre': '../x'}).startswith('ERROR')
     assert ft.execute_tool('consultar_skill', {'nombre': 'demo', 'referencia': '../../x'}).startswith('ERROR')
+
+
+def test_consultar_plantilla(tmp_path, monkeypatch):
+    import file_tools as ft
+    (tmp_path / 'plantillas-ui' / 'kanban').mkdir(parents=True)
+    (tmp_path / 'plantillas-ui' / 'kanban' / 'FICHA.json').write_text('{"descripcion": "tablero", "cuandoUsar": "etapas"}', encoding='utf-8')
+    (tmp_path / 'plantillas-ui' / 'kanban' / 'README.md').write_text('guia kanban', encoding='utf-8')
+    monkeypatch.setattr(ft, 'BIBLIOTECA_DIR', str(tmp_path))
+    assert 'kanban: tablero' in ft.execute_tool('consultar_plantilla', {})
+    assert ft.execute_tool('consultar_plantilla', {'nombre': 'kanban'}) == 'guia kanban'
+    assert ft.execute_tool('consultar_plantilla', {'nombre': '../x'}).startswith('ERROR')
+    assert ft.execute_tool('consultar_plantilla', {'nombre': 'nada'}).startswith('ERROR')
