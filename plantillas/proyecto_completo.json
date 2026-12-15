@@ -387,7 +387,7 @@
           "area": "Development",
           "backlogType": "FEATURE",
           "prioridad": "HIGH",
-          "descripcion": "Construir solo lo que definen la spec de la demo, el esbozo de arquitectura y el modelo de datos de esta fase (sin PRD). Si es un MVP: crear el repositorio de esta Solución y un sprint \"MVP\" en el Backlog a partir de esa spec, y ejecutarlo con el Motor. Construirlo para que se quede: es la base del proyecto si se gana la venta. Usar solo datos de ejemplo, nunca datos reales del cliente.",
+          "descripcion": "Construir solo lo que definen la spec de la demo, el esbozo de arquitectura y el modelo de datos de esta fase (sin PRD). Orden: 1) Repositorio: pedirle al asistente que cree el repositorio de esta Solución (privado; confirma el nombre antes). 2) Sprint «MVP»: armarlo en el Backlog a partir de la spec y ejecutarlo con el Motor. 3) Revisión: revisar y mergear a main el PR del sprint; el Motor nunca mergea solo y el despliegue solo ve lo que está en main. 4) Despliegue: aprovisionar la base de datos si hace falta y desplegar; la demo queda en https://<nombre>.demos.architechia.co. 5) Verificar la demo en esa URL. Construirlo para que se quede: es la base del proyecto si se gana la venta. Usar solo datos de ejemplo, nunca datos reales del cliente.",
           "entregable": "construir_demo"
         },
         {
