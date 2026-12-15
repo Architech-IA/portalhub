@@ -630,6 +630,74 @@ pub(super) async fn exportar(State(st): State<AppState>, o: Opcional, Path((id, 
     Ok((StatusCode::OK, cabeceras, bytes).into_response())
 }
 
+/// Celda de tabla Markdown: sin saltos de línea ni barras que rompan la fila.
+fn celda_md(t: &str) -> String {
+    let limpio = a_texto(t).split_whitespace().collect::<Vec<_>>().join(" ");
+    limpio.replace('|', "/")
+}
+
+/// El Diseño técnico (datos estructurados del hub) como Markdown, para bajarlo igual que los demás documentos.
+fn diseno_a_md(nombre: &str, d: &Value) -> String {
+    let mut md = format!("# {nombre} — Diseño técnico\n\n");
+    let texto = |k: &str| a_texto(d[k].as_str().unwrap_or("")).trim().to_string();
+    let mut seccion = |n: usize, titulo: &str, cuerpo: String| {
+        if !cuerpo.trim().is_empty() {
+            md.push_str(&format!("## {n}. {titulo}\n\n{}\n\n", cuerpo.trim()));
+        }
+    };
+    seccion(1, "Arquitectura general", texto("arquitectura"));
+    let tabla = |k: &str, cols: &[(&str, &str)]| -> String {
+        let filas = d[k].as_array().cloned().unwrap_or_default();
+        if filas.is_empty() {
+            return String::new();
+        }
+        let mut t = format!("| {} |\n|{}|\n", cols.iter().map(|c| c.1).collect::<Vec<_>>().join(" | "), cols.iter().map(|_| "---").collect::<Vec<_>>().join("|"));
+        for f in &filas {
+            t.push_str(&format!("| {} |\n", cols.iter().map(|c| celda_md(f[c.0].as_str().unwrap_or(""))).collect::<Vec<_>>().join(" | ")));
+        }
+        t
+    };
+    seccion(2, "Modelo de datos (entidades clave)", tabla("entidades", &[("nombre", "Entidad"), ("atributos", "Atributos principales"), ("relaciones", "Relaciones")]));
+    seccion(3, "Stack tecnológico", tabla("stack", &[("capa", "Capa"), ("tecnologia", "Tecnología"), ("justificacion", "Por qué")]));
+    seccion(4, "Integraciones externas", tabla("integraciones", &[("sistema", "Sistema"), ("proposito", "Propósito"), ("detalle", "Cómo se conecta"), ("siFalla", "Si falla")]));
+    seccion(5, "Decisiones técnicas clave", tabla("decisiones", &[("decision", "Decisión"), ("alternativas", "Alternativas consideradas"), ("justificacion", "Justificación")]));
+    seccion(6, "Consideraciones de seguridad", texto("seguridad"));
+    seccion(7, "Escalabilidad y rendimiento", texto("escalabilidad"));
+    md
+}
+
+pub(super) async fn exportar_diseno(State(st): State<AppState>, o: Opcional, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Response> {
+    usuario(&o)?;
+    let f = fetch_json_opt(&st.pool, r#"SELECT jsonb_build_object('n', nombre, 'd', "disenoTecnico") FROM "Solucion" WHERE id = $1"#, &[B::T(id)])
+        .await?
+        .ok_or_else(|| ApiError::not_found("Proyecto no encontrado"))?;
+    let d: Value = f["d"].as_str().and_then(|t| serde_json::from_str(t).ok()).unwrap_or(Value::Null);
+    let nombre = f["n"].as_str().unwrap_or("Proyecto");
+    let md = diseno_a_md(nombre, &d);
+    if !md.contains("## ") {
+        return Err(ApiError::bad_request("El diseño técnico todavía no tiene contenido"));
+    }
+    let titulo = format!("{nombre} — Diseño técnico");
+    let formato = q.get("formato").map(String::as_str).unwrap_or("docx");
+    let (bytes, mime, ext): (Vec<u8>, &str, &str) = match formato {
+        "md" => (md.into_bytes(), "text/markdown; charset=utf-8", "md"),
+        "html" | "docx" | "pdf" => {
+            let doc = ofimatica::documento_de(&md_a_json(&titulo, &md)).ok_or_else(|| ApiError::bad_request("El documento no tiene contenido que exportar"))?;
+            match formato {
+                "html" => (ofimatica::html(&doc, &HashMap::new()).into_bytes(), "text/html; charset=utf-8", "html"),
+                "docx" => (ofimatica::docx_marca(&doc, &HashMap::new(), true).map_err(ApiError::internal)?, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"),
+                _ => match super::generados::servicio_web(&st, "/pdf", json!({ "html": ofimatica::html(&doc, &HashMap::new()) })).await {
+                    Ok(b) => (b, "application/pdf", "pdf"),
+                    Err(_) => (ofimatica::pdf(&doc), "application/pdf", "pdf"),
+                },
+            }
+        }
+        _ => return Err(ApiError::bad_request("formato debe ser docx, pdf, html o md")),
+    };
+    let cabeceras = [(header::CONTENT_TYPE, mime.to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", super::generados::nombre_seguro(&titulo, ext)))];
+    Ok((StatusCode::OK, cabeceras, bytes).into_response())
+}
+
 // ═══════════════════════════════ HTML → MARKDOWN ═══════════════════════════════
 
 fn es_html(t: &str) -> bool {

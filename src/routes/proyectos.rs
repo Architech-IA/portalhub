@@ -73,6 +73,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}/propuesta", post(documentos::decidir))
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}/seccion-ia", post(documentos::seccion_ia))
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}/exportar", get(documentos::exportar))
+        .route("/api/proyectos/{id}/diseno-tecnico/exportar", get(documentos::exportar_diseno))
         .route("/api/proyectos/{id}/sesiones/{sid}/documentos/{clave}/generar", post(documentos::generar))
         .route("/api/proyectos/{id}/entregables/archivos/{aid}/decidir", post(generados::decidir))
         .route("/api/proyectos/{id}/sesiones/{sid}/plan", post(plan_proponer))
