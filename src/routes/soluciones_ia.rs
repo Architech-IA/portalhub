@@ -1051,21 +1051,32 @@ async fn arquitectura_generar(State(st): State<AppState>, o: Opcional, Path(id):
         }
     }
 
-    // En la fase de demo el diagrama es el de la demo: solo la spec y los documentos de diagnóstico y demo, completos.
-    // Ni PRD, ni backlog, ni el lienzo anterior, que describen la plataforma completa.
+    // En la fase de demo el diagrama es el de la demo: todo lo que hay HASTA esa fase (documentos, notas, cliente y reuniones).
+    // Nada posterior (PRD, backlog, propuestas) ni el lienzo anterior, que describen la plataforma completa.
     let docs_demo = fetch_json(
         &st.pool,
         r#"SELECT COALESCE(jsonb_agg(jsonb_build_object('t', d.titulo, 'c', d.contenido) ORDER BY (d."entregableClave" <> 'spec_demo'), d."faseClave"), '[]'::jsonb)
            FROM "ProyectoDocumento" d JOIN "ProyectoFase" f ON f."solucionId" = d."solucionId" AND f."faseActual" = 'demo'
-           WHERE d."solucionId" = $1 AND d."faseClave" IN ('diagnostico', 'demo') AND btrim(d.contenido) <> ''"#,
+           WHERE d."solucionId" = $1 AND d."faseClave" IN ('identificacion', 'contacto', 'diagnostico', 'demo') AND btrim(d.contenido) <> ''"#,
         &[B::T(id.clone())],
     )
     .await?;
     let docs_demo = docs_demo.as_array().cloned().unwrap_or_default();
     let es_demo = !docs_demo.is_empty();
     if es_demo {
-        partes.truncate(1);
-        fuentes.truncate(1);
+        const HASTA_DEMO: [&str; 5] = ["Lead / cliente", "Notas de las fases del lead", "Archivos adjuntos del lead", "Interacciones con el cliente", "Reuniones relacionadas"];
+        let vale = |t: &str| t.starts_with("Solución") || HASTA_DEMO.iter().any(|v| t.starts_with(v));
+        partes.retain(|p| p.strip_prefix("## ").is_some_and(vale));
+        fuentes.retain(|t| vale(t));
+        let notas = fetch_json(
+            &st.pool,
+            r#"SELECT COALESCE(jsonb_agg(jsonb_build_object('f', n.fase, 'c', n.contenido)), '[]'::jsonb) FROM "ProyectoNota" n
+               WHERE n."solucionId" = $1 AND n.fase IN ('identificacion', 'contacto', 'diagnostico', 'demo')"#,
+            &[B::T(id.clone())],
+        )
+        .await?;
+        let notas = notas.as_array().cloned().unwrap_or_default().iter().map(|n| format!("- {}: {}", n["f"].as_str().unwrap_or(""), limpiar_html(n["c"].as_str().unwrap_or("")))).collect::<Vec<_>>().join("\n");
+        partes.push(seccion("Notas de las fases del proyecto", &notas, &mut fuentes, 100_000));
         for d in &docs_demo {
             let titulo = d["t"].as_str().unwrap_or("Documento");
             fuentes.push(titulo.to_string());
@@ -1073,7 +1084,7 @@ async fn arquitectura_generar(State(st): State<AppState>, o: Opcional, Path(id):
         }
     }
     let alcance = if es_demo {
-        "\n\nEl diagrama es SOLO el de la demo que describen la spec y estos documentos, no el de la plataforma completa: no añadas componentes que la demo no construya ni simule. Detalla sus módulos (pantallas, lógica, datos) y marca como simulado, en el nombre, lo que se simula."
+        "\n\nEl diagrama es SOLO el de la demo que describen la spec y el contexto hasta esta fase, no el de la plataforma completa: no añadas componentes que la demo no construya ni simule. Detalla sus módulos (pantallas, lógica, datos) y marca como simulado, en el nombre, lo que se simula."
     } else {
         ""
     };
