@@ -940,7 +940,7 @@ pub async fn finalizar(st: &AppState, c: Cierre) -> R<Value> {
             tarea,
             Some(exec_id),
             "info",
-            &format!("uso de tokens — {} en total ({} entrada + {} salida) en {} llamada(s) al modelo{}", miles_es_ar(n("total_tokens").max(0) as usize), n("prompt_tokens"), n("completion_tokens"), n("calls"), u["model"].as_str().map(|m| format!(" ({m})")).unwrap_or_default()),
+            &format!("uso de tokens — {} en total ({} entrada + {} salida) en {} llamada(s) al modelo{}{}", miles_es_ar(n("total_tokens").max(0) as usize), n("prompt_tokens"), n("completion_tokens"), n("calls"), u["model"].as_str().map(|m| format!(" ({m})")).unwrap_or_default(), if u.get("cached_tokens").is_some() { format!(" — caché: {} de {} tokens de entrada ({}%)", n("cached_tokens"), n("prompt_tokens"), if n("prompt_tokens") > 0 { n("cached_tokens") * 100 / n("prompt_tokens") } else { 0 }) } else { String::new() }),
         )
         .await;
     }

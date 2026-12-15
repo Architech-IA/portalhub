@@ -145,6 +145,17 @@ TRANSIENT_RETRY_COUNT = 3
 TRANSIENT_BACKOFF_BASE_S = 3
 
 
+def tokens_en_cache(u: dict) -> int:
+    """Tokens de la entrada que el proveedor sirvio desde su cache de prompts. Cada proveedor lo llama distinto."""
+    if not isinstance(u, dict):
+        return 0
+    det = u.get('prompt_tokens_details') or u.get('input_tokens_details') or {}
+    for v in (det.get('cached_tokens') if isinstance(det, dict) else None, u.get('cached_tokens'), u.get('prompt_cache_hit_tokens'), u.get('cache_read_input_tokens')):
+        if isinstance(v, (int, float)) and v > 0:
+            return int(v)
+    return 0
+
+
 def call_opencode_once(api_url: str, model_id: str, messages: list, max_tokens: int, timeout_s: int, tools=None, session_id: str = '') -> dict:
     body = {'model': model_id, 'messages': messages, 'max_tokens': max_tokens}
     if tools:
@@ -306,7 +317,7 @@ def run_agent(api_url: str, model_id: str, system_prompt: str, user_prompt: str,
         {'role': 'user', 'content': user_prompt},
     ]
     tool_log = []
-    usage_total = {'prompt_tokens': 0, 'completion_tokens': 0, 'total_tokens': 0, 'calls': 0}
+    usage_total = {'prompt_tokens': 0, 'completion_tokens': 0, 'total_tokens': 0, 'calls': 0, 'cached_tokens': 0}
 
     def _accumulate(data: dict, es_ronda: bool = True):
         u = data.get('usage') or {}
@@ -314,6 +325,7 @@ def run_agent(api_url: str, model_id: str, system_prompt: str, user_prompt: str,
         usage_total['completion_tokens'] += u.get('completion_tokens', 0) or 0
         usage_total['total_tokens'] += u.get('total_tokens', 0) or 0
         usage_total['calls'] += 1 if es_ronda else 0
+        usage_total['cached_tokens'] += tokens_en_cache(u)
         log(f"  usage llamada #{usage_total['calls']}: {u}")
 
     total_iters = MAX_TOOL_ITERATIONS if use_tools else 1

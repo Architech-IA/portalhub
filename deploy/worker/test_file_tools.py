@@ -313,3 +313,13 @@ def test_comandos_rust_y_python(monkeypatch):
         assert ft.run_command(malo).startswith('ERROR'), malo
     assert len(llamados) == n
     assert ft._write_denied('Cargo.toml') is None and ft._write_denied('Cargo.lock') is not None
+
+
+def test_tokens_en_cache_de_cada_proveedor():
+    import masd_worker as w
+    assert w.tokens_en_cache({'prompt_tokens_details': {'cached_tokens': 900}}) == 900
+    assert w.tokens_en_cache({'cached_tokens': 50}) == 50
+    assert w.tokens_en_cache({'prompt_cache_hit_tokens': 700}) == 700
+    assert w.tokens_en_cache({'cache_read_input_tokens': 10}) == 10
+    assert w.tokens_en_cache({'prompt_tokens': 5}) == 0
+    assert w.tokens_en_cache(None) == 0
