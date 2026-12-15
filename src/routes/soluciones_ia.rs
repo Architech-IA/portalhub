@@ -1051,7 +1051,33 @@ async fn arquitectura_generar(State(st): State<AppState>, o: Opcional, Path(id):
         }
     }
 
-    let contexto: String = partes.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n").chars().take(32000).collect();
+    // En la fase de demo el diagrama es el de la demo: solo la spec y los documentos de diagnóstico y demo, completos.
+    // Ni PRD, ni backlog, ni el lienzo anterior, que describen la plataforma completa.
+    let docs_demo = fetch_json(
+        &st.pool,
+        r#"SELECT COALESCE(jsonb_agg(jsonb_build_object('t', d.titulo, 'c', d.contenido) ORDER BY (d."entregableClave" <> 'spec_demo'), d."faseClave"), '[]'::jsonb)
+           FROM "ProyectoDocumento" d JOIN "ProyectoFase" f ON f."solucionId" = d."solucionId" AND f."faseActual" = 'demo'
+           WHERE d."solucionId" = $1 AND d."faseClave" IN ('diagnostico', 'demo') AND btrim(d.contenido) <> ''"#,
+        &[B::T(id.clone())],
+    )
+    .await?;
+    let docs_demo = docs_demo.as_array().cloned().unwrap_or_default();
+    let es_demo = !docs_demo.is_empty();
+    if es_demo {
+        partes.truncate(1);
+        fuentes.truncate(1);
+        for d in &docs_demo {
+            let titulo = d["t"].as_str().unwrap_or("Documento");
+            fuentes.push(titulo.to_string());
+            partes.push(format!("## {titulo}\n{}", d["c"].as_str().unwrap_or("")));
+        }
+    }
+    let alcance = if es_demo {
+        "\n\nEl diagrama es SOLO el de la demo que describen la spec y estos documentos, no el de la plataforma completa: no añadas componentes que la demo no construya ni simule. Detalla sus módulos (pantallas, lógica, datos) y marca como simulado, en el nombre, lo que se simula."
+    } else {
+        ""
+    };
+    let contexto: String = partes.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n").chars().take(if es_demo { 600_000 } else { 32000 }).collect();
     if fuentes.len() <= 1 {
         return Err(ApiError::new(axum::http::StatusCode::UNPROCESSABLE_ENTITY, "Hay muy poco contexto para generar la arquitectura. Completa el PRD, el Diseño Técnico o las notas del lead primero."));
     }
@@ -1068,7 +1094,7 @@ async fn arquitectura_generar(State(st): State<AppState>, o: Opcional, Path(id):
             msg.to_string()
         }
     };
-    let salida = llm::call_open_code(&st, SYSTEM_ARQ, &format!("Contexto completo del proyecto:\n\n{contexto}\n\nGenera el diagrama de arquitectura de componentes."), &format!("arq-{id}"), 32000, 280).await;
+    let salida = llm::call_open_code(&st, SYSTEM_ARQ, &format!("Contexto completo del proyecto:\n\n{contexto}\n\nGenera el diagrama de arquitectura de componentes.{alcance}"), &format!("arq-{id}"), 32000, 280).await;
     let salida = match salida {
         Ok(s) => s,
         Err(e) => {
