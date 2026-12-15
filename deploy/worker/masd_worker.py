@@ -64,7 +64,7 @@ MAX_TOOL_ITERATIONS = 100  # techo duro de vueltas de herramientas por tarea
 # y solo quedan integros el encargo original y los ultimos intercambios.
 COMPACT_AT_TOKENS = int(os.environ.get('MASD_COMPACT_TOKENS', '120000'))
 COMPACT_KEEP_ROUNDS = 6
-MAX_TOOL_RESULT = 12000
+MAX_TOOL_RESULT = 40000
 # Antes 8 — muy justo para una task real de codigo con varios archivos a
 # explorar/leer/escribir (ej. "OAuth2 M365 & MSAL Integration"): se probo
 # real con el aviso de "te queda 1 paso" ya puesto y siguio fallando por el

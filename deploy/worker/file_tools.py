@@ -167,12 +167,12 @@ def list_files(rel_dir: str = '.', max_entries: int = 200) -> str:
     return '\n'.join(entries) if entries else '(vacio)'
 
 
-MAX_FILE_BYTES = 2 * 1024 * 1024   # mas que esto no se lee entero: usar grep_files para ubicar lo que se busca
-MAX_RANGE_CHARS = 12000            # tope de un rango pedido con start_line/end_line
+MAX_FILE_BYTES = 4 * 1024 * 1024   # mas que esto no se lee entero: usar grep_files para ubicar lo que se busca
+MAX_RANGE_CHARS = 40000            # tope de un rango pedido con start_line/end_line
 DEFAULT_RANGE_LINES = 200
 
 
-def read_file(rel_path: str, max_chars: int = 6000, start_line=None, end_line=None) -> str:
+def read_file(rel_path: str, max_chars: int = 20000, start_line=None, end_line=None) -> str:
     """
     Sin rango: devuelve el principio del archivo (hasta max_chars) y, si se corta, avisa cuantas lineas
     tiene para seguir con start_line/end_line. Con rango (1-based, inclusivo): devuelve ESAS lineas, con
@@ -511,9 +511,9 @@ TOOL_SCHEMAS = [
         'function': {
             'name': 'read_file',
             'description': (
-                'Lee un archivo del repositorio. Sin rango devuelve el principio (hasta ~6000 caracteres) y, si se corta, '
+                'Lee un archivo del repositorio. Sin rango devuelve el principio (hasta ~20000 caracteres) y, si se corta, '
                 'te dice cuantas lineas tiene. Para archivos largos pedi el trozo que necesitas con start_line/end_line '
-                '(1-based, inclusivo; maximo ~12000 caracteres por pedido). Podes leer package.json y el esquema de Prisma.'
+                '(1-based, inclusivo; maximo ~40000 caracteres por pedido). Podes leer package.json y el esquema de Prisma.'
             ),
             'parameters': {
                 'type': 'object',
