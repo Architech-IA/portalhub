@@ -241,6 +241,16 @@ async fn reiniciar(State(st): State<AppState>, sesion: Session, Path((id, clave)
     if !viejo.trim().is_empty() {
         guardar_version(&st, &id, &clave, &viejo, "Antes de rehacerlo", &nombre_de(&sesion)).await;
     }
+    // Las propuestas sin decidir se ven en el lienzo como si fueran parte de él: también se descartan.
+    // En el diseño técnico, solo las que tratan únicamente del modelo de datos.
+    exec(
+        &st.pool,
+        r#"UPDATE "ArtefactoPropuesta" SET estado = 'RECHAZADA', "decididoPor" = $3, "decididoEn" = NOW(), "decisionNota" = 'Se eliminó desde la actividad'
+           WHERE "solucionId" = $1 AND clave = $2 AND estado = 'PENDIENTE'
+             AND ($2 = 'arquitectura' OR NOT EXISTS (SELECT 1 FROM jsonb_array_elements(ops::jsonb) o WHERE o->>'ruta' IS DISTINCT FROM 'entidades'))"#,
+        &[B::T(id.clone()), B::T(clave.clone()), B::T(nombre_de(&sesion))],
+    )
+    .await?;
     Ok(Json(json!({ "ok": true })))
 }
 
