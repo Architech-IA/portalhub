@@ -339,6 +339,13 @@ fn evaluar_requerido(r: &Value, lead_status: &str, ctx: &Value, fase: &str) -> V
             let url = ctx["deployUrl"].as_str().filter(|u| !u.is_empty());
             match url { Some(u) => (true, format!("En producción: {u}")), None => (false, "Sin URL de despliegue registrada".into()) }
         }
+        "probador" => match ctx["probador"].as_str() {
+            Some("aprobada") => (true, "La demo pasó el probador visual".into()),
+            Some("con_fallos") => (false, "El probador visual encontró fallos: corrígelos y vuelve a probar".into()),
+            Some("probando") => (false, "El probador visual está probando la demo".into()),
+            Some("error") => (false, "El probador visual no pudo terminar: vuelve a lanzarlo".into()),
+            _ => (false, "La demo todavía no se probó con el probador visual".into()),
+        },
         _ => {
             let m = &ctx["manuales"][fase][clave];
             if m["ok"] == true { (true, "Marcado como listo".into()) } else { (false, "Sin marcar".into()) }
@@ -350,7 +357,7 @@ fn evaluar_requerido(r: &Value, lead_status: &str, ctx: &Value, fase: &str) -> V
         _ => (ok, detalle),
     };
     let m = &ctx["manuales"][fase][clave];
-    let es_manual = !matches!(tipo, "reunion_lead" | "documento" | "documento_fase" | "arquitectura" | "propuesta" | "tareas" | "despliegue" | "lead_registrado" | "ficha_cliente" | "ficha_contacto");
+    let es_manual = !matches!(tipo, "reunion_lead" | "documento" | "documento_fase" | "arquitectura" | "propuesta" | "tareas" | "despliegue" | "probador" | "lead_registrado" | "ficha_cliente" | "ficha_contacto");
     json!({
         "clave": clave, "titulo": r["titulo"], "ayuda": r["ayuda"], "estructura": r["estructura"], "tipo": tipo, "formato": r["formato"].as_str().unwrap_or_else(|| super::plantillas::formato_automatico(tipo)), "ok": ok, "detalle": detalle, "manual": es_manual, "artefacto": artefacto,
         "evidencia": if es_manual { m["evidencia"].clone() } else { Value::Null }, "por": if es_manual { m["por"].clone() } else { Value::Null }, "en": if es_manual { m["en"].clone() } else { Value::Null },
@@ -569,7 +576,7 @@ fn resolver_recursos(fase: &Value, ctx: &Value) -> Vec<Value> {
 async fn contexto_recursos(st: &AppState, sol: &str, lead_id: Option<&str>) -> Result<Value, ApiError> {
     let s = fetch_json_opt(
         &st.pool,
-        r#"SELECT jsonb_build_object('repositorio', repositorio, 'deployUrl', "deployUrl", 'deployStatus', "deployStatus", 'prd', prd, 'diseno', "disenoTecnico", 'plan', "planEjecucion", 'arquitectura', arquitectura,
+        r#"SELECT jsonb_build_object('repositorio', repositorio, 'deployUrl', "deployUrl", 'deployStatus', "deployStatus", 'probador', (SELECT estado FROM "ProbadorVisual" WHERE "solucionId" = $1), 'prd', prd, 'diseno', "disenoTecnico", 'plan', "planEjecucion", 'arquitectura', arquitectura,
                   'adjuntos', (SELECT COUNT(*) FROM "ProyectoAdjunto" a WHERE a."solucionId" = $1),
                   'tareas', (SELECT jsonb_build_object('total', COUNT(*), 'hechas', COUNT(*) FILTER (WHERE b.status = 'DONE'), 'enCurso', COUNT(*) FILTER (WHERE b.status = 'IN_PROGRESS'),
                                     'fallidas', COUNT(*) FILTER (WHERE b.status = 'FAILED')) FROM "BacklogItem" b WHERE b."solucionId" = $1))
@@ -579,7 +586,7 @@ async fn contexto_recursos(st: &AppState, sol: &str, lead_id: Option<&str>) -> R
     .await?
     .unwrap_or(Value::Null);
     let mut ctx = json!({
-        "solucionId": sol, "leadId": lead_id, "repositorio": s["repositorio"], "deployUrl": s["deployUrl"], "deployStatus": s["deployStatus"],
+        "solucionId": sol, "leadId": lead_id, "repositorio": s["repositorio"], "deployUrl": s["deployUrl"], "deployStatus": s["deployStatus"], "probador": s["probador"],
         "adjuntos": s["adjuntos"], "tareas": s["tareas"],
         "arquitecturaNodos": s["arquitectura"].as_str().and_then(|a| serde_json::from_str::<Value>(a).ok()).and_then(|a| a["nodes"].as_array().map(|n| n.len())).unwrap_or(0),
         "entidades": s["diseno"].as_str().and_then(|a| serde_json::from_str::<Value>(a).ok()).and_then(|a| a["entidades"].as_array().map(|n| n.len())).unwrap_or(0),
@@ -1852,7 +1859,7 @@ mod tests {
 
     #[test]
     fn cada_fase_exige_al_menos_un_entregable_valido_y_se_evalua() {
-        let tipos = ["reunion_lead", "documento", "documento_fase", "arquitectura", "propuesta", "tareas", "despliegue", "lead_registrado", "ficha_cliente", "ficha_contacto", "manual"];
+        let tipos = ["reunion_lead", "documento", "documento_fase", "arquitectura", "propuesta", "tareas", "despliegue", "probador", "lead_registrado", "ficha_cliente", "ficha_contacto", "manual"];
         for cod in ["PROYECTO_COMPLETO", "INICIATIVA_INTERNA"] {
             for fase in lista(plantilla_por_codigo(cod)) {
                 let clave = fase["clave"].as_str().unwrap();

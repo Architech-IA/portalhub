@@ -32,7 +32,7 @@ pub const COMERCIAL: &str = "PROYECTO_COMPLETO";
 pub const INTERNA: &str = "INICIATIVA_INTERNA";
 
 const APROBADORES: [&str; 7] = ["COMERCIAL", "LIDER_PREVENTA", "LIDER_TECNICO", "DIRECCION", "LIDER_PROYECTO", "CLIENTE", "DUENO"];
-const TIPOS_VERIFICACION: [&str; 11] = ["reunion_lead", "documento", "documento_fase", "arquitectura", "propuesta", "tareas", "despliegue", "lead_registrado", "ficha_cliente", "ficha_contacto", "manual"];
+const TIPOS_VERIFICACION: [&str; 12] = ["reunion_lead", "documento", "documento_fase", "arquitectura", "propuesta", "tareas", "despliegue", "probador", "lead_registrado", "ficha_cliente", "ficha_contacto", "manual"];
 const ROLES_FICHA: [&str; 3] = ["DECISOR", "REPRESENTANTE_LEGAL", "FIRMANTE"];
 const TIPOS_SESION: [&str; 4] = ["KICKOFF", "PLANIFICACION", "REVISION", "LIBRE"];
 const ARTEFACTOS: [&str; 13] = ["prd", "diseno", "plan-ejec", "plan", "arquitectura", "diagramas", "cronograma", "riesgos", "cumplimiento", "cambios", "revision", "entrega", "codigo"];

@@ -391,6 +391,16 @@
           "entregable": "construir_demo"
         },
         {
+          "clave": "validar_demo",
+          "titulo": "Validar la demo con el probador visual",
+          "tipo": "HUMANA",
+          "area": "Development",
+          "backlogType": "TASK",
+          "prioridad": "HIGH",
+          "descripcion": "Con la demo desplegada, usar el probador visual: abre la demo en un navegador, la usa como una persona y compara lo que ve con la spec de la demo y el estilo visual. Se lanza solo al desplegar; si hace falta, se lanza a mano desde el despliegue. Si encuentra fallos, enviarlos a Atlas para corregir (máximo dos vueltas) y volver a probar. Termina cuando el probador la aprueba o, si quedan fallos menores, cuando una persona los revisa y los acepta.",
+          "entregable": "validar_demo"
+        },
+        {
           "clave": "registro_compromisos",
           "titulo": "Registrar lo mostrado y lo prometido al cliente en la demo",
           "tipo": "HUMANA",
@@ -405,7 +415,8 @@
         "Escalón de demo definido",
         "Esbozo de arquitectura del MVP",
         "Demo construida",
-        "Registro de lo mostrado y de los compromisos"
+            "Demo validada con el probador visual",
+            "Registro de lo mostrado y de los compromisos"
       ],
       "puerta": {
         "tipo": "NORMAL",
@@ -413,7 +424,7 @@
         "criterios": [
           "La demo se mostró al cliente",
           "Los compromisos quedaron registrados",
-          "La demo usa solo datos de ejemplo",
+          "La demo usa solo datos de ejemplo", "La demo pasó el probador visual",
           "Existe un esbozo de arquitectura y modelo de datos del MVP"
         ]
       },
@@ -495,6 +506,15 @@
             "tipo": "manual"
           },
           "ayuda": "Márcalo como listo con una evidencia (enlace o nota) cuando la actividad esté hecha."
+        },
+        {
+          "clave": "validar_demo",
+          "titulo": "Demo validada con el probador visual",
+          "formato": "enlace",
+          "verifica": {
+            "tipo": "probador"
+          },
+          "ayuda": "Lo da por cumplido el probador visual cuando aprueba la demo desplegada."
         },
         {
           "clave": "registro_demo",
