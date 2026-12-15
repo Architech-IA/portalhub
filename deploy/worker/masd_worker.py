@@ -116,6 +116,12 @@ MAX_TOOL_ITERATIONS = 200  # techo duro de vueltas de herramientas por tarea
 # Resumen del historial (como Claude Code / OpenCode): cuando una llamada supera este tamano, lo antiguo se resume
 # y solo quedan integros el encargo original y los ultimos intercambios.
 COMPACT_AT_TOKENS = int(os.environ.get('MASD_COMPACT_TOKENS', '120000'))
+# Antes de llegar a resumir todo el historial, se recortan los resultados de herramientas viejos (lecturas de archivos, salidas de
+# comandos). Se hace por lotes (solo al pasar este umbral) para no cambiar el comienzo de la conversacion en cada ronda y perder la cache.
+PODA_AT_TOKENS = int(os.environ.get('MASD_PODA_TOKENS', '40000'))
+PODA_CONSERVAR = 8      # los ultimos resultados que se dejan completos
+PODA_MIN_CHARS = 1500   # solo se recortan los resultados mas largos que esto
+PODA_RESTO_CHARS = 400  # lo que queda de cada uno
 COMPACT_KEEP_ROUNDS = 6
 MAX_TOOL_RESULT = 40000
 # Antes 8 — muy justo para una task real de codigo con varios archivos a
@@ -154,6 +160,18 @@ def tokens_en_cache(u: dict) -> int:
         if isinstance(v, (int, float)) and v > 0:
             return int(v)
     return 0
+
+
+def podar_resultados_antiguos(messages: list) -> int:
+    """Recorta los resultados de herramientas antiguos y largos (deja los ultimos PODA_CONSERVAR completos). Devuelve cuantos recorto."""
+    idx = [i for i, m in enumerate(messages) if isinstance(m, dict) and m.get('role') == 'tool']
+    recortados = 0
+    for i in idx[:max(0, len(idx) - PODA_CONSERVAR)]:
+        c = messages[i].get('content')
+        if isinstance(c, str) and len(c) > PODA_MIN_CHARS and '[recortado' not in c[-80:]:
+            messages[i]['content'] = c[:PODA_RESTO_CHARS] + '\n[recortado para no llenar el contexto: vuelve a leer el archivo o a correr el comando si lo necesitas]'
+            recortados += 1
+    return recortados
 
 
 def call_opencode_once(api_url: str, model_id: str, messages: list, max_tokens: int, timeout_s: int, tools=None, session_id: str = '') -> dict:
@@ -425,6 +443,10 @@ def run_agent(api_url: str, model_id: str, system_prompt: str, user_prompt: str,
                 'content': result[:MAX_TOOL_RESULT],
             })
 
+        if use_tools and PODA_AT_TOKENS <= prompt_tokens < COMPACT_AT_TOKENS:
+            n_podados = podar_resultados_antiguos(messages)
+            if n_podados and task_id:
+                emit_event(task_id, exec_id, 'info', f'resultados viejos recortados ({n_podados}) con {prompt_tokens} tokens de entrada')
         if use_tools and prompt_tokens >= COMPACT_AT_TOKENS:
             antes = len(messages)
             messages = compact_history(messages, api_url, model_id, timeout_s, session_id, _accumulate)

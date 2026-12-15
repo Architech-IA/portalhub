@@ -323,3 +323,18 @@ def test_tokens_en_cache_de_cada_proveedor():
     assert w.tokens_en_cache({'cache_read_input_tokens': 10}) == 10
     assert w.tokens_en_cache({'prompt_tokens': 5}) == 0
     assert w.tokens_en_cache(None) == 0
+
+
+def test_poda_de_resultados_antiguos():
+    import masd_worker as w
+    grande = 'x' * 5000
+    msgs = [{'role': 'user', 'content': 'tarea'}]
+    for i in range(12):
+        msgs.append({'role': 'assistant', 'content': '', 'tool_calls': [{'id': str(i)}]})
+        msgs.append({'role': 'tool', 'tool_call_id': str(i), 'content': grande})
+    n = w.podar_resultados_antiguos(msgs)
+    assert n == 12 - w.PODA_CONSERVAR
+    tools = [m for m in msgs if m['role'] == 'tool']
+    assert len(tools[0]['content']) < 600 and len(tools[-1]['content']) == 5000
+    assert w.podar_resultados_antiguos(msgs) == 0, 'no vuelve a recortar lo ya recortado'
+    assert msgs[0]['content'] == 'tarea'

@@ -94,6 +94,61 @@ const MAX_RESULTADO: usize = 6000;
 const MAX_RONDAS_HERRAMIENTAS: usize = 6;
 /// Rondas de herramientas por mensaje en una sesión de desarrollo.
 const RONDAS_DEV: usize = 200;
+/// Cuando la entrada de una llamada pasa de esto (tokens), una sesión de desarrollo resume lo hecho en la respuesta en curso.
+const COMPACTAR_DEV_TOKENS: i64 = 100_000;
+/// Mensajes recientes que se conservan íntegros al resumir.
+const CONSERVAR_AL_COMPACTAR: usize = 14;
+const SYS_COMPACTAR: &str = "Eres el archivista de una sesión de programación. Resume en español, de forma que otro ingeniero pueda continuar sin releer nada, TODO lo que se hizo en esta respuesta hasta ahora: archivos creados o modificados (rutas exactas), decisiones y por qué, comandos ejecutados y su resultado real (pasó o falló, con el error clave), qué sigue sin resolver y el siguiente paso previsto. Conserva rutas, nombres de funciones, códigos de tarea y mensajes de error tal cual. No inventes nada que no esté en el material. Máximo 600 palabras.";
+
+/// Dónde empieza la parte reciente que se conserva: el primer mensaje que no sea resultado de herramienta a partir de `len - conservar`
+/// (cortar entre una llamada y sus resultados dejaría resultados huérfanos y el proveedor rechazaría la conversación).
+/// None si no hay nada que resumir entre `desde` (lo previo a la respuesta en curso) y ese punto.
+fn corte_para_compactar(conv: &[Value], desde: usize, conservar: usize) -> Option<usize> {
+    if conv.len() <= desde + conservar + 2 {
+        return None;
+    }
+    let mut i = conv.len() - conservar;
+    while i < conv.len() && conv[i]["role"] == "tool" {
+        i += 1;
+    }
+    (i > desde + 1 && i < conv.len()).then_some(i)
+}
+
+/// El material a resumir como texto: lo que dijo la IA, las herramientas que llamó (con argumentos cortos) y el comienzo de cada resultado.
+fn texto_para_compactar(tramo: &[Value]) -> String {
+    let mut t = String::new();
+    for m in tramo {
+        match m["role"].as_str().unwrap_or("") {
+            "assistant" => {
+                if let Some(c) = m["content"].as_str().filter(|c| !c.trim().is_empty()) {
+                    t.push_str(&format!("IA: {}\n", c.chars().take(1500).collect::<String>()));
+                }
+                for l in m["tool_calls"].as_array().into_iter().flatten() {
+                    let args: String = l["function"]["arguments"].as_str().unwrap_or("").chars().take(300).collect();
+                    t.push_str(&format!("→ {}({args})\n", l["function"]["name"].as_str().unwrap_or("?")));
+                }
+            }
+            "tool" => t.push_str(&format!("  ← {}\n", m["content"].as_str().unwrap_or("").chars().take(700).collect::<String>())),
+            _ => t.push_str(&format!("(mensaje) {}\n", m["content"].as_str().unwrap_or("").chars().take(1500).collect::<String>())),
+        }
+    }
+    t.chars().take(90_000).collect()
+}
+
+/// Reemplaza lo hecho en la respuesta en curso (entre `desde` y el corte) por un resumen. Devuelve cuántos mensajes quitó.
+async fn compactar_conversacion(st: &AppState, conv: &mut Vec<Value>, desde: usize, sesion: &str) -> Result<usize, String> {
+    let Some(corte) = corte_para_compactar(conv, desde, CONSERVAR_AL_COMPACTAR) else { return Ok(0) };
+    let material = texto_para_compactar(&conv[desde..corte]);
+    let resumen = llm::call_open_code(st, SYS_COMPACTAR, &material, &format!("compactar-{sesion}"), 2500, 120).await?;
+    let resumen = quitar_pensamiento(&resumen);
+    if resumen.trim().is_empty() {
+        return Err("el resumen salió vacío".into());
+    }
+    let quitados = corte - desde;
+    conv.splice(desde..corte, [json!({ "role": "user", "content": format!("[Resumen de lo que hiciste antes en esta misma respuesta, porque el historial se hizo muy largo]\n{}", resumen.trim()) })]);
+    Ok(quitados)
+}
+
 /// Si los resultados de herramientas acumulados pasan de este tamaño (en caracteres), los más antiguos se recortan.
 const TOPE_RESULTADOS_CHARS: usize = 320_000;
 
@@ -1011,6 +1066,21 @@ fn anotar_artefacto(lista: &mut Vec<Value>, nombre: &str, args: &str) {
 mod pruebas_poda {
     use super::*;
     #[test]
+    fn el_corte_no_deja_resultados_huerfanos() {
+        let mut c: Vec<Value> = vec![json!({"role":"user","content":"previo"}), json!({"role":"user","content":"pide"})];
+        for i in 0..10 {
+            c.push(json!({"role":"assistant","content":"","tool_calls":[{"id":i,"function":{"name":"dev_leer","arguments":"{}"}}]}));
+            c.push(json!({"role":"tool","tool_call_id":i,"content":"resultado"}));
+        }
+        let corte = corte_para_compactar(&c, 2, 5).expect("hay tramo");
+        assert!(c[corte]["role"] != "tool", "la parte conservada no empieza con un resultado");
+        assert!(corte > 3 && corte < c.len());
+        assert!(corte_para_compactar(&c[..8], 2, 14).is_none(), "poca conversación: nada que resumir");
+        let t = texto_para_compactar(&c[2..corte]);
+        assert!(t.contains("dev_leer") && t.contains("resultado"));
+        assert!(t.chars().count() <= 90_000);
+    }
+    #[test]
     fn poda_los_resultados_viejos_y_conserva_los_ultimos() {
         let grande = "x".repeat(60_000);
         let mut conv: Vec<Value> = (0..12).map(|i| json!({ "role": "tool", "tool_call_id": i, "content": grande.clone() })).collect();
@@ -1550,6 +1620,8 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
         let mut conversacion: Vec<Value> = en_ventana.iter().map(|m| json!({ "role": m.rol, "content": m.contenido })).collect();
         // Una sesión de desarrollo itera muchas veces (editar, probar, corregir): más rondas, más tiempo y respuestas más largas.
         let (max_rondas, respuesta_max_ms) = if es_dev { (RONDAS_DEV, 120 * 60_000i64) } else { (if fase_sesion.is_some() { 12 } else { MAX_RONDAS_HERRAMIENTAS }, RESPUESTA_MAX_MS) };
+        let desde_respuesta = conversacion.len();
+        let mut ultimo_prompt: i64 = 0;
         let max_tokens: u32 = std::env::var("PROYECTOS_MAX_TOKENS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(16_000);
         let max_tokens = if es_dev || fase_sesion.is_some() { max_tokens.max(16_000) } else { max_tokens };
         let sid = format!("proyecto-{sesion_id}");
@@ -1564,6 +1636,16 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
             if !tope && ronda > 0 && super::seguimiento::revisar_presupuesto(&st, &solucion_id, &sesion_id, uso.prompt + uso.completion).await.is_err() {
                 tope = true;
                 conversacion.push(json!({ "role": "user", "content": "Se alcanzó el presupuesto de tokens de esta sesión. No uses más herramientas: responde ahora con lo que tienes y di qué quedó sin hacer." }));
+            }
+            if es_dev && ultimo_prompt > COMPACTAR_DEV_TOKENS {
+                match compactar_conversacion(&st, &mut conversacion, desde_respuesta, &sid).await {
+                    Ok(n) if n > 0 => {
+                        tracing::info!("sesión {sid}: historial resumido ({n} mensajes) al llegar a {ultimo_prompt} tokens de entrada");
+                        ultimo_prompt = 0;
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!("sesión {sid}: no se pudo resumir el historial: {e}"),
+                }
             }
             if es_dev && ronda > 8 {
                 podar_resultados(&mut conversacion, 8);
@@ -1595,6 +1677,7 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
             let r = llm::call_open_code_chat(&st, &system, &conversacion, &sid, if reintento_length { (max_tokens * 2).min(32_000) } else { max_tokens }, timeout, tools.as_ref()).await?;
             if let Some(u) = &r.usage {
                 uso.prompt += u.prompt;
+                ultimo_prompt = u.prompt;
                 uso.cached += u.cached;
                 uso.completion += u.completion;
                 uso.reasoning += u.reasoning;
