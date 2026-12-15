@@ -387,7 +387,7 @@
           "area": "Development",
           "backlogType": "FEATURE",
           "prioridad": "HIGH",
-          "descripcion": "Si es un MVP: crear el repositorio de esta Solución, armar un PRD corto y un sprint \"MVP\" en el Backlog y ejecutarlo con el Motor. Construirlo para que se quede: es la base del proyecto si se gana la venta. Usar solo datos de ejemplo, nunca datos reales del cliente.",
+          "descripcion": "Construir solo lo que definen la spec de la demo, el esbozo de arquitectura y el modelo de datos de esta fase (sin PRD). Si es un MVP: crear el repositorio de esta Solución y un sprint \"MVP\" en el Backlog a partir de esa spec, y ejecutarlo con el Motor. Construirlo para que se quede: es la base del proyecto si se gana la venta. Usar solo datos de ejemplo, nunca datos reales del cliente.",
           "entregable": "construir_demo"
         },
         {
