@@ -59,6 +59,14 @@ PORTAL_TOOL_SCHEMAS = [
             'Solo si la demo necesita base de datos y aun no tiene. No aplica migraciones.'),
         'parameters': {'type': 'object', 'properties': {}}}},
     {'type': 'function', 'function': {
+        'name': 'probar_pantallas',
+        'description': (
+            'Prueba VISUALMENTE lo que llevas escrito: levanta una copia temporal con tu codigo actual (sin commit), un probador '
+            'abre la app en un navegador, recorre el flujo de la spec y compara con el estilo elegido, y te devuelve los fallos que '
+            've (pantalla, problema y esperado). Tarda varios minutos y se puede usar como maximo 3 veces por tarea: usala cuando '
+            'termines las pantallas, no tras cada archivo. Necesita que la app compile y que el proyecto tenga spec de la demo.'),
+        'parameters': {'type': 'object', 'properties': {}}}},
+    {'type': 'function', 'function': {
         'name': 'desplegar_demo',
         'description': (
             'Despliega la demo de esta Solucion en https://<nombre>.demos.architechia.co desde la rama main (con cambio sin '
@@ -66,7 +74,7 @@ PORTAL_TOOL_SCHEMAS = [
             'debe estar mergeado por una persona. Tarda varios minutos; usala una sola vez al terminar, no en cada tarea.'),
         'parameters': {'type': 'object', 'properties': {}}}},
 ]
-PORTAL_TOOL_ACCIONES = {'crear_repositorio': 'crear_repositorio', 'aprovisionar_base': 'aprovisionar_base', 'desplegar_demo': 'desplegar'}
+PORTAL_TOOL_ACCIONES = {'probar_pantallas': 'probar', 'crear_repositorio': 'crear_repositorio', 'aprovisionar_base': 'aprovisionar_base', 'desplegar_demo': 'desplegar'}
 ALL_TOOL_SCHEMAS = file_tools.TOOL_SCHEMAS + code_index.TOOL_SCHEMAS + PORTAL_TOOL_SCHEMAS
 
 
@@ -102,7 +110,7 @@ EXPLAIN_CALLBACK_URL = os.environ.get('EXECUTOR_EXPLAIN_CALLBACK_URL', 'http://1
 PLAN_CALLBACK_URL = os.environ.get('EXECUTOR_PLAN_CALLBACK_URL', 'http://127.0.0.1:3003/api/executor/plan-complete')
 INTERNAL_API_KEY = os.environ.get('INTERNAL_API_KEY', '')
 POLL_INTERVAL_S = 2
-MAX_TOOL_ITERATIONS = 100  # techo duro de vueltas de herramientas por tarea
+MAX_TOOL_ITERATIONS = 200  # techo duro de vueltas de herramientas por tarea
 # Resumen del historial (como Claude Code / OpenCode): cuando una llamada supera este tamano, lo antiguo se resume
 # y solo quedan integros el encargo original y los ultimos intercambios.
 COMPACT_AT_TOKENS = int(os.environ.get('MASD_COMPACT_TOKENS', '120000'))

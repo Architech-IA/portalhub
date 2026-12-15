@@ -487,6 +487,19 @@ async fn sembrar(dir: &Path, red: &str, url: &str, vars: Option<&str>) -> Option
 /// Entorno de PRUEBAS: una copia aparte (otra URL) construida desde una rama que una persona ya subió, con su PROPIA base de datos desechable y solo las
 /// variables de prueba del proyecto (nada de producción). Vence a las 72 h.
 pub async fn desplegar_pruebas(st: &AppState, solucion_id: &str, rama: &str, base: &str, semilla: bool) -> R<Value> {
+    desplegar_pruebas_en(st, solucion_id, rama, base, semilla, None).await
+}
+
+/// Copia una carpeta de trabajo (sin node_modules, .next ni .git) para construirla sin arrastrar dependencias instaladas.
+async fn copiar_fuente(origen: &Path, destino: &Path) -> R<()> {
+    let _ = std::fs::remove_dir_all(destino);
+    std::fs::create_dir_all(destino).map_err(|e| e.to_string())?;
+    sh("sh", &["-c", &format!("tar --exclude=node_modules --exclude=.next --exclude=.git -cf - -C '{}' . | tar -xf - -C '{}'", origen.to_string_lossy(), destino.to_string_lossy())], None, 300).await?;
+    Ok(())
+}
+
+/// Igual que `desplegar_pruebas`, pero con `fuente` toma el código de esa carpeta (lo que el agente lleva escrito, aún sin commit) en vez de una rama de GitHub.
+pub async fn desplegar_pruebas_en(st: &AppState, solucion_id: &str, rama: &str, base: &str, semilla: bool, fuente: Option<PathBuf>) -> R<Value> {
     if !rama_valida(rama) {
         return Err("Nombre de rama no válido.".into());
     }
@@ -497,13 +510,17 @@ pub async fn desplegar_pruebas(st: &AppState, solucion_id: &str, rama: &str, bas
     }
     let slug = format!("{}-pruebas", slug_deploy(&nombre));
     let repo = resolver_repo(st, Some(solucion_id)).await?;
-    super::repo::git_con_credenciales(st, &["fetch", "origin", rama], &repo).await.map_err(|_| format!("La rama «{rama}» no existe en el repositorio: una persona debe subirla primero."))?;
     let dir = PathBuf::from(format!("{DEPLOYS}/pruebas/{slug}"));
-    let _ = sh("git", &["worktree", "remove", "--force", &dir.to_string_lossy()], Some(&repo), 60).await;
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = sh("git", &["worktree", "prune"], Some(&repo), 60).await;
     std::fs::create_dir_all(format!("{DEPLOYS}/pruebas")).map_err(|e| e.to_string())?;
-    sh("git", &["worktree", "add", "--detach", &dir.to_string_lossy(), "FETCH_HEAD"], Some(&repo), 300).await?;
+    if let Some(f) = &fuente {
+        copiar_fuente(f, &dir).await?;
+    } else {
+        super::repo::git_con_credenciales(st, &["fetch", "origin", rama], &repo).await.map_err(|_| format!("La rama «{rama}» no existe en el repositorio: una persona debe subirla primero."))?;
+        let _ = sh("git", &["worktree", "remove", "--force", &dir.to_string_lossy()], Some(&repo), 60).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = sh("git", &["worktree", "prune"], Some(&repo), 60).await;
+        sh("git", &["worktree", "add", "--detach", &dir.to_string_lossy(), "FETCH_HEAD"], Some(&repo), 300).await?;
+    }
     let base_nueva = std::sync::atomic::AtomicBool::new(false);
     let r: R<Value> = async {
         asegurar_dockerfile()?;
@@ -564,7 +581,11 @@ pub async fn desplegar_pruebas(st: &AppState, solucion_id: &str, rama: &str, bas
     if r.is_err() && base_nueva.load(std::sync::atomic::Ordering::SeqCst) {
         quitar_base(&slug).await;
     }
-    let _ = sh("git", &["worktree", "remove", "--force", &dir.to_string_lossy()], Some(&repo), 60).await;
+    if fuente.is_some() {
+        let _ = std::fs::remove_dir_all(&dir);
+    } else {
+        let _ = sh("git", &["worktree", "remove", "--force", &dir.to_string_lossy()], Some(&repo), 60).await;
+    }
     r
 }
 

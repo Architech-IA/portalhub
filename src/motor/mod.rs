@@ -670,7 +670,7 @@ async fn herramienta_agente(State(st): State<AppState>, Json(b): Json<Value>) ->
     let (Some(tarea), Some(accion)) = (texto(&b, "taskId"), texto(&b, "accion")) else { return resp(false, "Faltan taskId y accion.".into()) };
     let fila = crate::util::fetch_json_opt(
         &st.pool,
-        r#"SELECT jsonb_build_object('sid', COALESCE(sol.id, bi."solucionId"), 'nombre', COALESCE(sol.nombre, so2.nombre))
+        r#"SELECT jsonb_build_object('sid', COALESCE(sol.id, bi."solucionId"), 'nombre', COALESCE(sol.nombre, so2.nombre), 'codigo', bi."taskCode")
            FROM "BacklogItem" bi LEFT JOIN "Sprint" s ON bi."sprintId" = s.id LEFT JOIN "Solucion" sol ON s."solucionId" = sol.id LEFT JOIN "Solucion" so2 ON bi."solucionId" = so2.id
            WHERE bi.id = $1"#,
         &[crate::util::B::T(tarea.clone())],
@@ -693,6 +693,43 @@ async fn herramienta_agente(State(st): State<AppState>, Json(b): Json<Value>) ->
                     resp(true, format!("{}: {} ({}). Ya quedó asociado a la Solución; el worktree de esta tarea se arma desde él en la próxima tarea.", if r["creado"] == true { "Repositorio creado" } else { "El repositorio ya existía en GitHub y se asoció" }, r["url"].as_str().unwrap_or(""), if b["privado"] == false { "público" } else { "privado" }))
                 }
                 Err(e) => resp(false, e.chars().take(400).collect()),
+            }
+        }
+        "probar" => {
+            static EN_CURSO: std::sync::LazyLock<std::sync::Mutex<(std::collections::HashSet<String>, std::collections::HashMap<String, u32>)>> = std::sync::LazyLock::new(Default::default);
+            {
+                let mut g = EN_CURSO.lock().unwrap();
+                if g.0.contains(&sid) {
+                    return resp(false, "Ya hay una prueba visual en curso para esta Solución; espera a que termine.".into());
+                }
+                let n = g.1.entry(tarea.clone()).or_insert(0);
+                if *n >= 3 {
+                    return resp(false, "Ya usaste las 3 pruebas visuales de esta tarea. Corrige lo que reportaron y termina; el probador vuelve a revisar al desplegar.".into());
+                }
+                *n += 1;
+                g.0.insert(sid.clone());
+            }
+            let r = async {
+                let codigo = fila.as_ref().and_then(|f| f["codigo"].as_str()).filter(|c| !c.is_empty()).ok_or("Esta tarea no tiene carpeta de trabajo propia: no hay nada que probar todavía.")?.to_string();
+                let wt = repo::worktree_tarea(&codigo);
+                if !wt.exists() {
+                    return Err("No encuentro tu carpeta de trabajo de esta tarea.".to_string());
+                }
+                traza("El agente pidió una prueba visual de lo que lleva escrito".into()).await;
+                let d = despliegue::desplegar_pruebas_en(&st, &sid, "main", "nueva", true, Some(wt)).await?;
+                let base = format!("http://127.0.0.1:{}", d["puerto"].as_i64().unwrap_or(0));
+                let inf = probador_visual::probar_directo(&st, &sid, &base).await;
+                let _ = despliegue::retirar_pruebas(&st, &sid).await;
+                let inf = inf?;
+                let hs = inf["hallazgos"].as_array().cloned().unwrap_or_default();
+                let lista = if hs.is_empty() { "No encontró fallos.".to_string() } else { hs.iter().map(|h| format!("- [{}] {}: {} (esperado: {})", h["gravedad"].as_str().unwrap_or("?"), h["pantalla"].as_str().unwrap_or("?"), h["problema"].as_str().unwrap_or(""), h["esperado"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n") };
+                Ok::<String, String>(format!("Prueba visual en un entorno temporal (ya retirado). {}\n{}", inf["resumen"].as_str().unwrap_or(""), lista))
+            }
+            .await;
+            EN_CURSO.lock().unwrap().0.remove(&sid);
+            match r {
+                Ok(m) => resp(true, m),
+                Err(e) => resp(false, format!("No se pudo probar: {}", e.chars().take(500).collect::<String>())),
             }
         }
         "aprovisionar_base" => match despliegue::aprovisionar_base(&st, &sid).await {

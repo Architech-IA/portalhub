@@ -76,7 +76,7 @@ pub async fn leer_nota(ruta_rel: &str) -> Option<String> {
 // ── Contexto ─────────────────────────────────────────────────────────────────────────────────
 // Antes 8.000 (unos 2.000 tokens): quedaba corto al sumar el diseño técnico. Las tareas gastan 8-55 mil tokens, y el bloque estable se reutiliza entre tareas del sprint.
 const MAX_CONTEXTO: usize = 600_000;
-const MAX_TAREAS_SPRINT: usize = 20;
+const MAX_TAREAS_SPRINT: usize = 40;
 
 fn miles_es_ar(n: usize) -> String {
     let s = n.to_string();
@@ -407,7 +407,7 @@ fn extraer_decisiones(resumen: &str) -> Vec<String> {
 
 // ── Despacho ─────────────────────────────────────────────────────────────────────────────────
 /// Rondas de herramientas que tiene un agente de código por tarea (el tope lo aplica el worker).
-const RONDAS_AGENTE: i64 = 100;
+const RONDAS_AGENTE: i64 = 200;
 
 fn presupuesto_de_rondas() -> String {
     format!(
@@ -1220,8 +1220,8 @@ mod pruebas_rondas {
     fn detecta_cuando_la_tarea_agoto_sus_rondas() {
         assert!(agoto_rondas("... se alcanzo el limite de pasos de herramientas ...", None));
         assert!(agoto_rondas("... se alcanzó el límite de pasos de herramientas ...", None));
-        assert!(agoto_rondas("terminé", Some(&json!({ "calls": 101 }))));
-        assert!(agoto_rondas("terminé", Some(&json!({ "calls": 100 }))));
+        assert!(agoto_rondas("terminé", Some(&json!({ "calls": 201 }))));
+        assert!(agoto_rondas("terminé", Some(&json!({ "calls": 200 }))));
         assert!(!agoto_rondas("terminé", Some(&json!({ "calls": 7 }))));
         assert!(!agoto_rondas("terminé", None));
     }
@@ -1238,6 +1238,6 @@ mod pruebas_rondas {
     #[test]
     fn el_presupuesto_dice_las_rondas_y_como_avisar() {
         let p = presupuesto_de_rondas();
-        assert!(p.contains("100 rondas") && p.contains("PARCIAL:") && p.contains("escribe cuanto antes"));
+        assert!(p.contains("200 rondas") && p.contains("PARCIAL:") && p.contains("escribe cuanto antes"));
     }
 }

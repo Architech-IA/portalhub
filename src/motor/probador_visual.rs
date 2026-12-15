@@ -71,6 +71,12 @@ pub async fn lanzar(st: &AppState, sol: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Prueba una demo ya levantada en `base` (p. ej. un entorno de pruebas) y devuelve el informe, sin tocar el estado guardado de la demo real.
+pub async fn probar_directo(st: &AppState, sol: &str, base: &str) -> Result<Value, String> {
+    let spec = crate::routes::soluciones_ia::spec_demo(st, sol).await.ok_or("Este proyecto no tiene spec de la demo: no hay contra qué probar.")?;
+    tokio::time::timeout(Duration::from_secs(900), probar(st, sol, 0, &spec, base)).await.map_err(|_| "La prueba tardó demasiado y se detuvo.".to_string())?
+}
+
 async fn probar(st: &AppState, sol: &str, vuelta: i64, spec: &str, base: &str) -> Result<Value, String> {
     let estilo = crate::routes::proyectos::estilo_para_prompt(st, sol).await;
     let system = format!(
