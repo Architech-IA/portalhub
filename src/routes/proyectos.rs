@@ -1768,7 +1768,7 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
                     anotar_documento(&mut documentos, nombre, args, &res, fase_sesion.as_deref());
                     conversacion.push(json!({ "role": "tool", "tool_call_id": ll["id"], "content": res }));
                 }
-                let _ = exec(&st.pool, r#"UPDATE "ProyectoMensaje" SET metadata = $2::jsonb, "updatedAt" = NOW() WHERE id = $1"#, &[B::T(mensaje_asistente_id.clone()), B::T(json!({ "progreso": herramientas }).to_string())]).await;
+                let _ = exec(&st.pool, r#"UPDATE "ProyectoMensaje" SET metadata = $2::jsonb, "updatedAt" = NOW() WHERE id = $1"#, &[B::T(mensaje_asistente_id.clone()), B::T(json!({ "progreso": herramientas, "usoParcial": { "promptTokens": uso.prompt, "cachedTokens": uso.cached, "completionTokens": uso.completion } }).to_string())]).await;
                 ronda += 1;
                 continue;
             }
