@@ -43,7 +43,50 @@ from harness import Harness, TaskStatus  # noqa: E402
 import file_tools  # noqa: E402
 import code_index  # noqa: E402
 
-ALL_TOOL_SCHEMAS = file_tools.TOOL_SCHEMAS + code_index.TOOL_SCHEMAS
+PORTAL_TOOL_SCHEMAS = [
+    {'type': 'function', 'function': {
+        'name': 'crear_repositorio',
+        'description': (
+            'Crea el repositorio de GitHub de ESTA Solucion (privado por defecto) y lo asocia. Solo si la Solucion todavia '
+            'no tiene repositorio: si ya tiene uno, responde que ya existe. Usala una sola vez, al empezar un proyecto nuevo.'),
+        'parameters': {'type': 'object', 'properties': {
+            'nombre': {'type': 'string', 'description': 'Nombre del repositorio (opcional; por defecto el de la Solucion).'},
+            'privado': {'type': 'boolean', 'description': 'true por defecto.'}}}}},
+    {'type': 'function', 'function': {
+        'name': 'aprovisionar_base',
+        'description': (
+            'Crea la base de datos Postgres dedicada de la demo (contenedor aislado, sin puerto publico) y guarda DATABASE_URL. '
+            'Solo si la demo necesita base de datos y aun no tiene. No aplica migraciones.'),
+        'parameters': {'type': 'object', 'properties': {}}}},
+    {'type': 'function', 'function': {
+        'name': 'desplegar_demo',
+        'description': (
+            'Despliega la demo de esta Solucion en https://<nombre>.demos.architechia.co desde la rama main (con cambio sin '
+            'caida y vuelta atras automatica si no responde). Si main solo tiene el commit inicial, se rechaza: el PR del sprint '
+            'debe estar mergeado por una persona. Tarda varios minutos; usala una sola vez al terminar, no en cada tarea.'),
+        'parameters': {'type': 'object', 'properties': {}}}},
+]
+PORTAL_TOOL_ACCIONES = {'crear_repositorio': 'crear_repositorio', 'aprovisionar_base': 'aprovisionar_base', 'desplegar_demo': 'desplegar'}
+ALL_TOOL_SCHEMAS = file_tools.TOOL_SCHEMAS + code_index.TOOL_SCHEMAS + PORTAL_TOOL_SCHEMAS
+
+
+def herramienta_portal(task_id: str, name: str, args: dict) -> str:
+    """Pide al portal una accion de servidor (repo, base, despliegue). Siempre devuelve texto para el agente."""
+    if not task_id:
+        return 'ERROR: esta herramienta solo existe dentro de una tarea del Motor.'
+    headers = {'Content-Type': 'application/json'}
+    if INTERNAL_API_KEY:
+        headers['X-Api-Key'] = INTERNAL_API_KEY
+    try:
+        url = os.environ.get('EXECUTOR_TOOL_URL', EVENT_URL.rsplit('/', 1)[0] + '/herramienta')
+        r = requests.post(url, headers=headers, allow_redirects=False, timeout=1500,
+                          json={'taskId': task_id, 'accion': PORTAL_TOOL_ACCIONES[name], **{k: v for k, v in (args or {}).items() if k in ('nombre', 'privado')}})
+        d = r.json() if r.headers.get('content-type', '').startswith('application/json') else {}
+        msg = d.get('mensaje') or d.get('error') or f'HTTP {r.status_code}'
+        return msg if d.get('ok') else f'ERROR: {msg}'
+    except Exception as e:
+        return f'ERROR: no se pudo contactar al portal: {e}'
+
 CODE_INDEX_TOOL_NAMES = {'find_symbol', 'get_file_summary', 'get_dependents'}
 
 WORKER_ID = os.environ.get('MASD_WORKER_ID', '1')
@@ -348,7 +391,7 @@ def run_agent(api_url: str, model_id: str, system_prompt: str, user_prompt: str,
                 args = json.loads(fn.get('arguments') or '{}')
             except json.JSONDecodeError:
                 args = {}
-            result = code_index.execute_tool(name, args) if name in CODE_INDEX_TOOL_NAMES else file_tools.execute_tool(name, args)
+            result = herramienta_portal(task_id, name, args) if name in PORTAL_TOOL_ACCIONES else (code_index.execute_tool(name, args) if name in CODE_INDEX_TOOL_NAMES else file_tools.execute_tool(name, args))
             tool_log.append({'tool': name, 'args': args, 'resultPreview': result[:200]})
             if task_id and name in ('write_file', 'edit_file', 'delete_file', 'move_file') and not result.startswith('ERROR'):
                 verbo = {'write_file': 'escribió', 'edit_file': 'editó', 'delete_file': 'borró', 'move_file': 'movió'}[name]

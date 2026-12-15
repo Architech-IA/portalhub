@@ -603,6 +603,14 @@ pub async fn limpiar_pruebas_vencidas() {
     }
 }
 
+/// ¿La rama main del repositorio tiene trabajo además del commit inicial? (si no, desplegar sería publicar un repo vacío)
+pub async fn main_tiene_codigo(st: &AppState, solucion_id: &str) -> R<bool> {
+    let repo = resolver_repo(st, Some(solucion_id)).await?;
+    super::repo::git_con_credenciales(st, &["fetch", "origin", "main"], &repo).await?;
+    let n = sh("git", &["rev-list", "--count", "origin/main"], Some(&repo), 60).await?;
+    Ok(n.trim().parse::<u64>().unwrap_or(0) > 1)
+}
+
 /// Desmonta TODO lo que existe de una demo: contenedores, imágenes, base de datos (con su volumen y red), Nginx, variables,
 /// entorno de pruebas, copia local del repositorio, entrada del catálogo y, si se pide, el repositorio en GitHub.
 /// Con `simular` solo dice qué borraría. No toca el monorepo ni repos compartidos con otra Solución.

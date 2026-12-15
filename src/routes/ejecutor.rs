@@ -28,6 +28,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/executor/dispatch", post(a_motor))
         .route("/api/executor/dispatch-chain", post(a_motor))
         .route("/api/executor/complete", post(a_motor))
+        .route("/api/executor/herramienta", post(a_motor))
         .route("/api/executor/event", get(eventos_listar).post(evento_crear))
         .route("/api/executor/explain-complete", post(explicacion_completa))
         .route("/api/executor/plan-complete", post(plan_completo))

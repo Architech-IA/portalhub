@@ -57,6 +57,7 @@ pub fn router(st: AppState) -> Router<AppState> {
         .route("/api/proyectos/{id}/deploy/revertir", post(proyecto_deploy_revertir))
         .route("/api/proyectos/{id}/deploy/pruebas", post(proyecto_deploy_pruebas))
         .route("/api/proyectos/{id}/db", post(proyecto_db))
+        .route("/api/executor/herramienta", post(herramienta_agente))
         .route("/api/proyectos/{id}/demo/desmontar", post(proyecto_desmontar))
         .route("/api/proyectos/{id}/spec/exportar", post(spec_exportar))
         .route("/api/proyectos/{id}/db/migrar", post(proyecto_migrar))
@@ -659,5 +660,69 @@ async fn proyecto_desmontar(State(st): State<AppState>, Path(id): Path<String>, 
     match despliegue::desmontar(&st, &id, b["borrarRepo"] == true, b["simular"] != false).await {
         Ok(r) => Json(r).into_response(),
         Err(e) => json_err(StatusCode::BAD_REQUEST, corto500(e)),
+    }
+}
+
+/// Herramientas del agente de código que tocan el servidor: crear el repositorio, aprovisionar la base y desplegar. Siempre responde 200 con
+/// `{ ok, mensaje }` para que el agente lea el resultado (o el motivo del rechazo) como cualquier otra herramienta.
+async fn herramienta_agente(State(st): State<AppState>, Json(b): Json<Value>) -> Response {
+    let resp = |ok: bool, m: String| Json(json!({ "ok": ok, "mensaje": m })).into_response();
+    let (Some(tarea), Some(accion)) = (texto(&b, "taskId"), texto(&b, "accion")) else { return resp(false, "Faltan taskId y accion.".into()) };
+    let fila = crate::util::fetch_json_opt(
+        &st.pool,
+        r#"SELECT jsonb_build_object('sid', COALESCE(sol.id, bi."solucionId"), 'nombre', COALESCE(sol.nombre, so2.nombre))
+           FROM "BacklogItem" bi LEFT JOIN "Sprint" s ON bi."sprintId" = s.id LEFT JOIN "Solucion" sol ON s."solucionId" = sol.id LEFT JOIN "Solucion" so2 ON bi."solucionId" = so2.id
+           WHERE bi.id = $1"#,
+        &[crate::util::B::T(tarea.clone())],
+    )
+    .await
+    .ok()
+    .flatten();
+    let Some(sid) = fila.as_ref().and_then(|f| f["sid"].as_str()).map(String::from) else { return resp(false, "Esta tarea no pertenece a ninguna Solución: no hay repositorio ni demo que gestionar.".into()) };
+    let nombre_sol = fila.as_ref().and_then(|f| f["nombre"].as_str()).unwrap_or("").to_string();
+    let traza = |m: String| {
+        let (st2, t2) = (st.clone(), tarea.clone());
+        async move { ejecutor::emitir_traza(&st2, &t2, None, "info", &m).await }
+    };
+    match accion.as_str() {
+        "crear_repositorio" => {
+            let nombre = texto(&b, "nombre").unwrap_or_else(|| despliegue::slug_deploy(&nombre_sol));
+            match repo::crear_repositorio_para_solucion(&st, &sid, &nombre, b["privado"] != false).await {
+                Ok(r) => {
+                    traza(format!("El agente creó/asoció el repositorio {}", r["repoName"].as_str().unwrap_or(""))).await;
+                    resp(true, format!("{}: {} ({}). Ya quedó asociado a la Solución; el worktree de esta tarea se arma desde él en la próxima tarea.", if r["creado"] == true { "Repositorio creado" } else { "El repositorio ya existía en GitHub y se asoció" }, r["url"].as_str().unwrap_or(""), if b["privado"] == false { "público" } else { "privado" }))
+                }
+                Err(e) => resp(false, e.chars().take(400).collect()),
+            }
+        }
+        "aprovisionar_base" => match despliegue::aprovisionar_base(&st, &sid).await {
+            Ok(_) => {
+                traza("El agente aprovisionó la base de datos de la demo".into()).await;
+                resp(true, "Base de datos creada (Postgres dedicado, sin puerto público). DATABASE_URL ya está guardada como variable de la demo; las migraciones las aplica una persona.".into())
+            }
+            Err(e) => resp(false, e.chars().take(400).collect()),
+        },
+        "desplegar" => {
+            let tiene_repo = crate::util::fetch_text_opt(&st.pool, r#"SELECT repositorio FROM "Solucion" WHERE id=$1"#, &[crate::util::B::T(sid.clone())]).await.ok().flatten().map(|r| !r.trim().is_empty()).unwrap_or(false);
+            if !tiene_repo {
+                return resp(false, "Esta Solución todavía no tiene repositorio. Primero usa crear_repositorio, construye y deja el PR mergeado en main.".into());
+            }
+            match despliegue::main_tiene_codigo(&st, &sid).await {
+                Ok(true) => {}
+                Ok(false) => return resp(false, "No se despliega: la rama main solo tiene el commit inicial. El despliegue parte siempre de main, así que primero hay que revisar y mergear el PR de las tareas del sprint.".into()),
+                Err(e) => return resp(false, format!("No se pudo revisar main: {}", e.chars().take(300).collect::<String>())),
+            }
+            match despliegue::desplegar(&st, &sid).await {
+                Ok(r) => {
+                    traza(format!("El agente desplegó la demo en {}", r["url"].as_str().unwrap_or(""))).await;
+                    if let Err(e) = probador_visual::lanzar(&st, &sid).await {
+                        tracing::info!("[probador] no se probó tras el despliegue: {e}");
+                    }
+                    resp(true, format!("Demo desplegada: {}. El probador visual la revisa solo si el proyecto tiene spec de la demo.", r["url"].as_str().unwrap_or("")))
+                }
+                Err(e) => resp(false, format!("El despliegue falló: {}", e.chars().take(600).collect::<String>())),
+            }
+        }
+        otra => resp(false, format!("Acción desconocida: {otra}")),
     }
 }
