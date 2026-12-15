@@ -33,8 +33,69 @@ fn dockerfile_generico() -> PathBuf {
 /// Es opt-in por nombre: un `Dockerfile` cualquiera del repo NO cambia cómo se despliegan las demos que ya existen.
 fn dockerfile_de(repo: &Path) -> PathBuf {
     let propio = repo.join("Dockerfile.portal");
-    if propio.is_file() { propio } else { dockerfile_generico() }
+    if propio.is_file() {
+        return propio;
+    }
+    match pila_de(repo) {
+        Pila::Rust => dockerfile_pila("rust"),
+        Pila::Python => dockerfile_pila("python"),
+        Pila::Node => dockerfile_generico(),
+    }
 }
+
+#[derive(Debug, PartialEq)]
+enum Pila {
+    Node,
+    Rust,
+    Python,
+}
+
+/// Qué lenguaje es el repo: package.json manda (Next.js); si no hay, Cargo.toml → Rust; requirements.txt/pyproject.toml → Python.
+fn pila_de(repo: &Path) -> Pila {
+    if repo.join("package.json").is_file() {
+        Pila::Node
+    } else if repo.join("Cargo.toml").is_file() {
+        Pila::Rust
+    } else if repo.join("requirements.txt").is_file() || repo.join("pyproject.toml").is_file() {
+        Pila::Python
+    } else {
+        Pila::Node
+    }
+}
+
+fn dockerfile_pila(nombre: &str) -> PathBuf {
+    Path::new(DEPLOYS).join(format!("_Dockerfile.generic-{nombre}"))
+}
+
+/// Rust: compila en release y deja el primer ejecutable como `server`; el código fuente (sin target/) viaja por si sirve archivos estáticos.
+const DOCKERFILE_RUST: &str = r#"FROM rust:1-alpine AS build
+RUN apk add --no-cache musl-dev pkgconf openssl-dev openssl-libs-static
+WORKDIR /app
+COPY . .
+RUN cargo build --release && mkdir /out && for f in target/release/*; do if [ -f "$f" ] && [ -x "$f" ]; then case "$f" in *.d|*.so|*.rlib) ;; *) cp "$f" /out/server; break;; esac; fi; done && test -f /out/server && rm -rf target
+
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates libgcc && adduser -D app
+WORKDIR /app
+COPY --from=build /app /app
+COPY --from=build /out/server /usr/local/bin/server
+ENV PORT=3000 HOST=0.0.0.0
+EXPOSE 3000
+USER app
+CMD ["server"]
+"#;
+
+/// Python: instala requirements.txt (o el proyecto con pyproject) y arranca con start.sh si existe, o con uvicorn (`app.main:app` o `main:app`).
+const DOCKERFILE_PYTHON: &str = r#"FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev libpq-dev && rm -rf /var/lib/apt/lists/* && useradd -m app
+WORKDIR /app
+COPY . .
+RUN if [ -f requirements.txt ]; then pip install --no-cache-dir -r requirements.txt; elif [ -f pyproject.toml ]; then pip install --no-cache-dir .; fi && (python -c "import uvicorn" 2>/dev/null || pip install --no-cache-dir uvicorn)
+ENV PORT=3000 HOST=0.0.0.0 PYTHONUNBUFFERED=1
+EXPOSE 3000
+USER app
+CMD ["sh", "-c", "if [ -f start.sh ]; then exec sh start.sh; elif [ -f app/main.py ]; then exec uvicorn app.main:app --host 0.0.0.0 --port 3000; else exec uvicorn main:app --host 0.0.0.0 --port 3000; fi"]
+"#;
 
 // ── Variables de entorno por proyecto ────────────────────────────────────────────────────────
 fn ruta_env(nombre: &str) -> PathBuf {
@@ -190,6 +251,12 @@ fn asegurar_dockerfile() -> R<()> {
     // Se reescribe si cambió la plantilla (antes solo se creaba si faltaba y los cambios nunca llegaban).
     if std::fs::read_to_string(&p).map(|c| c != DOCKERFILE).unwrap_or(true) {
         std::fs::write(&p, DOCKERFILE).map_err(|e| e.to_string())?;
+    }
+    for (nombre, texto) in [("rust", DOCKERFILE_RUST), ("python", DOCKERFILE_PYTHON)] {
+        let q = dockerfile_pila(nombre);
+        if std::fs::read_to_string(&q).map(|c| c != texto).unwrap_or(true) {
+            std::fs::write(&q, texto).map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }
@@ -873,6 +940,31 @@ pub async fn aplicar_migraciones(st: &AppState, solucion_id: &str) -> R<Value> {
     match sh("docker", &a, None, 180).await {
         Ok(salida) => Ok(json!({ "ok": true, "salida": cola(salida) })),
         Err(e) => Ok(json!({ "ok": false, "salida": cola(e) })),
+    }
+}
+
+#[cfg(test)]
+mod pruebas_pila {
+    use super::*;
+    #[test]
+    fn reconoce_el_lenguaje_del_repo() {
+        let base = std::env::temp_dir().join(format!("pila-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let caso = |archivos: &[&str]| {
+            let d = base.join(archivos.join("_").replace('.', "-"));
+            std::fs::create_dir_all(&d).unwrap();
+            for a in archivos {
+                std::fs::write(d.join(a), "").unwrap();
+            }
+            pila_de(&d)
+        };
+        assert_eq!(caso(&["package.json"]), Pila::Node);
+        assert_eq!(caso(&["Cargo.toml"]), Pila::Rust);
+        assert_eq!(caso(&["package.json", "Cargo.toml"]), Pila::Node);
+        assert_eq!(caso(&["requirements.txt"]), Pila::Python);
+        assert_eq!(caso(&["pyproject.toml"]), Pila::Python);
+        assert_eq!(caso(&["README.md"]), Pila::Node);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
 

@@ -72,7 +72,7 @@ WRITE_ALLOWED_PREFIXES = [
     'tests/', 'test/', '__tests__/', 'docs/', 'public/', 'scripts/',
     'prisma/migrations/',
 ]
-WRITE_ALLOWED_FILES = {'README.md', 'Dockerfile', '.dockerignore', 'Cargo.toml', 'requirements.txt', 'pyproject.toml'}
+WRITE_ALLOWED_FILES = {'README.md', 'Dockerfile', '.dockerignore', 'Cargo.toml', 'requirements.txt', 'pyproject.toml', 'start.sh'}
 POLICY_FILE = '.masd-policy.json'
 
 # Nunca leer ni escribir, sin importar la politica del repo: secretos, historial, dependencias instaladas, CI

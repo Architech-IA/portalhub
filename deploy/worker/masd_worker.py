@@ -71,7 +71,9 @@ PORTAL_TOOL_SCHEMAS = [
         'description': (
             'Despliega la demo de esta Solucion en https://<nombre>.demos.architechia.co desde la rama main (con cambio sin '
             'caida y vuelta atras automatica si no responde). Si main solo tiene el commit inicial, se rechaza: el PR del sprint '
-            'debe estar mergeado por una persona. Tarda varios minutos; usala una sola vez al terminar, no en cada tarea.'),
+            'debe estar mergeado por una persona. Tarda varios minutos; usala una sola vez al terminar, no en cada tarea. '
+            'Lenguajes: Next.js (package.json) por defecto; Rust si el repo tiene Cargo.toml y no package.json (se compila en release, la app debe escuchar en 0.0.0.0:$PORT, puerto 3000); '
+            'Python si tiene requirements.txt o pyproject.toml (arranca con start.sh si existe, si no uvicorn app.main:app o main:app, puerto 3000). El DATABASE_URL llega como variable de entorno.'),
         'parameters': {'type': 'object', 'properties': {}}}},
 ]
 PORTAL_TOOL_ACCIONES = {'probar_pantallas': 'probar', 'crear_repositorio': 'crear_repositorio', 'aprovisionar_base': 'aprovisionar_base', 'desplegar_demo': 'desplegar'}
