@@ -1021,6 +1021,10 @@ fn anotar_documento(lista: &mut Vec<Value>, nombre: &str, args: &str, res: &str,
     if res.starts_with("Error") {
         return;
     }
+    if matches!(nombre, "mostrar_enlace" | "crear_repositorio" | "proponer_despliegue") {
+        anotar_enlace(lista, nombre, args, res);
+        return;
+    }
     if matches!(nombre, "proponer_cambio_artefacto" | "proponer_prd" | "mostrar_artefacto") {
         anotar_artefacto(lista, nombre, args);
         return;
@@ -1038,6 +1042,39 @@ fn anotar_documento(lista: &mut Vec<Value>, nombre: &str, args: &str, res: &str,
         Some(_) => {}
         None => lista.push(json!({ "fase": fase, "clave": clave, "titulo": titulo, "propuesta": propuesta })),
     }
+}
+
+/// Tarjeta con un enlace (repositorio, demo…): el chat la muestra como las de documentos, pero abre la URL en otra pestaña.
+fn anotar_enlace(lista: &mut Vec<Value>, nombre: &str, args: &str, res: &str) {
+    static URL_REPO: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"https://github\.com/[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+").expect("re"));
+    static URL_PREVISTA: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"URL prevista: (https://\S+)").expect("re"));
+    let a = serde_json::from_str::<Value>(args).unwrap_or(Value::Null);
+    let (clave, titulo, url, subtitulo): (String, String, String, String) = match nombre {
+        "mostrar_enlace" => {
+            let (t, u) = (a["titulo"].as_str().unwrap_or("").trim().to_string(), a["url"].as_str().unwrap_or("").trim().to_string());
+            let d = a["descripcion"].as_str().unwrap_or("").trim().chars().take(120).collect::<String>();
+            (format!("enlace:{u}"), t, u, if d.is_empty() { "Enlace".into() } else { d })
+        }
+        "crear_repositorio" => {
+            let Some(m) = URL_REPO.find(res) else { return };
+            ("enlace:repo".into(), "Repositorio de código".into(), m.as_str().to_string(), format!("GitHub · {}", if res.contains("privado") { "privado" } else { "público" }))
+        }
+        _ => {
+            let Some(c) = URL_PREVISTA.captures(res) else { return };
+            let pruebas = a["entorno"].as_str() == Some("pruebas");
+            (
+                format!("enlace:demo{}", if pruebas { "-pruebas" } else { "" }),
+                if pruebas { "Copia de pruebas de la demo" } else { "Demo desplegada" }.into(),
+                c[1].trim_end_matches(['.', ',', ')']).to_string(),
+                "Estará disponible cuando un administrador confirme el despliegue".into(),
+            )
+        }
+    };
+    if titulo.is_empty() || !ia::enlace_permitido(&url) {
+        return;
+    }
+    lista.retain(|d| d["clave"] != clave.as_str());
+    lista.push(json!({ "fase": "", "clave": clave, "titulo": titulo, "propuesta": false, "enlace": true, "url": url, "subtitulo": subtitulo }));
 }
 
 /// Tarjeta para abrir un artefacto (diagrama, diseño técnico, PRD…): «fase» vacía y «artefacto» la distinguen de un documento.
@@ -1065,6 +1102,23 @@ fn anotar_artefacto(lista: &mut Vec<Value>, nombre: &str, args: &str) {
 #[cfg(test)]
 mod pruebas_poda {
     use super::*;
+    #[test]
+    fn las_tarjetas_de_enlace_solo_admiten_destinos_propios() {
+        let mut l: Vec<Value> = vec![];
+        anotar_documento(&mut l, "crear_repositorio", r#"{"nombre":"x"}"#, "Repositorio creado: https://github.com/Architech-IA/la-promotora-demo (privado). Ya quedó guardado.", None);
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0]["url"], "https://github.com/Architech-IA/la-promotora-demo");
+        assert_eq!(l[0]["enlace"], true);
+        anotar_documento(&mut l, "proponer_despliegue", r#"{"nota":"x"}"#, "El despliegue quedó PROPUESTO. URL prevista: https://la-promotora.demos.architechia.co", None);
+        assert_eq!(l.len(), 2);
+        anotar_documento(&mut l, "mostrar_enlace", r#"{"titulo":"Malo","url":"https://evil.example.com/x"}"#, "Tarjeta de enlace lista", None);
+        anotar_documento(&mut l, "mostrar_enlace", r#"{"titulo":"Malo","url":"https://github.com/otra-org/repo"}"#, "Tarjeta de enlace lista", None);
+        anotar_documento(&mut l, "mostrar_enlace", r#"{"titulo":"Truco","url":"https://u:p@portal.architechia.co/"}"#, "Tarjeta de enlace lista", None);
+        assert_eq!(l.len(), 2, "no se aceptan destinos ajenos");
+        anotar_documento(&mut l, "mostrar_enlace", r#"{"titulo":"Portal","url":"https://portal.architechia.co/oficina/proyectos","descripcion":"Abrir"}"#, "Tarjeta de enlace lista", None);
+        anotar_documento(&mut l, "crear_repositorio", r#"{}"#, "Error al crear el repositorio: 401", None);
+        assert_eq!(l.len(), 3);
+    }
     #[test]
     fn el_corte_no_deja_resultados_huerfanos() {
         let mut c: Vec<Value> = vec![json!({"role":"user","content":"previo"}), json!({"role":"user","content":"pide"})];
@@ -1411,7 +1465,7 @@ fn base_prompt(nombre: &str) -> String {
 /// Clave de la actividad de la fase Demo/MVP cuya sesión programa de verdad: recibe las herramientas de código como una sesión de Desarrollo.
 const ACTIVIDAD_CONSTRUIR: &str = "construir_demo";
 
-const INSTRUCCIONES_CONSTRUIR: &str = "\n\nACTIVIDAD «CONSTRUIR LA DEMO O EL MVP»: en esta sesión SÍ construyes la demo tú mismo, con código real; no te limites a planificar ni a proponer tareas. Orden de trabajo: (1) lee la spec de la demo, el diseño técnico, el estilo visual elegido y el backlog; si algo bloquea de verdad, di qué es y pregunta solo eso; (2) si el proyecto no tiene repositorio, propón el nombre y créalo con crear_repositorio cuando la persona lo confirme; (3) construye por partes pequeñas siguiendo las tareas del backlog (dev_tomar_tarea … dev_cerrar_tarea), con la pila que pide el PRD y el estilo visual elegido; (4) compila, prueba y verifica la interfaz después de cada parte; haz dev_commit al pasar; (5) cuando haya algo desplegable, recuerda a la persona que debe subir y fusionar tu rama con el botón «Desarrollo»; después, proponer_despliegue. Si la spec y el estilo visual se contradicen, no construyas esa parte: pregúntalo una vez.";
+const INSTRUCCIONES_CONSTRUIR: &str = "\n\nACTIVIDAD «CONSTRUIR LA DEMO O EL MVP»: en esta sesión SÍ construyes la demo tú mismo, con código real; no te limites a planificar ni a proponer tareas. Orden de trabajo: (1) lee la spec de la demo, el diseño técnico, el estilo visual elegido y el backlog; si algo bloquea de verdad, di qué es y pregunta solo eso; (2) si el proyecto no tiene repositorio, propón el nombre y créalo con crear_repositorio cuando la persona lo confirme en un mensaje aparte; (3) construye por partes pequeñas: si el backlog ya tiene tareas, sigue su orden (dev_tomar_tarea … dev_cerrar_tarea); si no las tiene, divide la spec en partes tú mismo y dile a la persona cuáles son; (4) compila, prueba y verifica la interfaz después de cada parte; haz dev_commit al pasar; (5) cuando haya algo desplegable, recuerda a la persona que debe subir y fusionar tu rama con el botón «Desarrollo»; después, proponer_despliegue. Cada vez que haya una URL que la persona deba abrir (el repositorio, la demo, una copia de pruebas), muéstrala con la herramienta mostrar_enlace en vez de pegarla suelta. Límites de este entorno que debes respetar: no existe «npx create-next-app» aquí, así que escribe package.json y los archivos del proyecto tú mismo con dev_escribir e instala con «npm install»; compilar no tiene internet, así que no uses fuentes de Google (next/font/google) ni recursos externos: usa fuentes del sistema o archivos locales; las pruebas, el build y las migraciones corren sin red. Si la spec y el estilo visual se contradicen, no construyas esa parte: pregúntalo una vez.";
 
 fn por_tipo(tipo: &str) -> &'static str {
     match tipo {
@@ -1621,6 +1675,22 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
         // Una sesión de desarrollo itera muchas veces (editar, probar, corregir): más rondas, más tiempo y respuestas más largas.
         let (max_rondas, respuesta_max_ms) = if es_dev { (RONDAS_DEV, 120 * 60_000i64) } else { (if fase_sesion.is_some() { 12 } else { MAX_RONDAS_HERRAMIENTAS }, RESPUESTA_MAX_MS) };
         let desde_respuesta = conversacion.len();
+        // Latido: una ronda larga (un build de varios minutos) no debe parecer una generación colgada en el chat.
+        struct Latido(tokio::task::JoinHandle<()>);
+        impl Drop for Latido {
+            fn drop(&mut self) {
+                self.0.abort();
+            }
+        }
+        let _latido = {
+            let (pool, mid) = (st.pool.clone(), mensaje_asistente_id.clone());
+            Latido(tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(45)).await;
+                    let _ = exec(&pool, r#"UPDATE "ProyectoMensaje" SET "updatedAt" = NOW() WHERE id = $1 AND estado = 'GENERANDO'"#, &[B::T(mid.clone())]).await;
+                }
+            }))
+        };
         let mut ultimo_prompt: i64 = 0;
         let max_tokens: u32 = std::env::var("PROYECTOS_MAX_TOKENS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(16_000);
         let max_tokens = if es_dev || fase_sesion.is_some() { max_tokens.max(16_000) } else { max_tokens };

@@ -16,7 +16,7 @@ use crate::{
 };
 
 const DEPLOYS: &str = "/root/deploys";
-const DOMINIO: &str = "demos.architechia.co";
+pub const DOMINIO: &str = "demos.architechia.co";
 const PUERTO_INI: i64 = 4100;
 const PUERTO_FIN: i64 = 4199;
 const ENV_DIR: &str = "/root/deploys/env";

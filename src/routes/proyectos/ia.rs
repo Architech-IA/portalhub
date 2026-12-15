@@ -21,6 +21,7 @@ pub(super) static HERRAMIENTAS_WEB: LazyLock<Vec<Value>> = LazyLock::new(|| {
 
 pub(super) static HERRAMIENTAS_ESCRITURA: LazyLock<Vec<Value>> = LazyLock::new(|| {
     vec![
+        json!({"type":"function","function":{"name":"mostrar_enlace","description":"Le MUESTRA a la persona un enlace como tarjeta debajo de tu respuesta: el repositorio, la demo desplegada, una copia de pruebas o el portal. Úsala cada vez que haya una URL que deba abrir (no pegues la URL suelta). Solo admite github.com/Architech-IA/…, *.demos.architechia.co y portal.architechia.co.","parameters":{"type":"object","properties":{"titulo":{"type":"string","description":"Título corto de la tarjeta, ej. «Repositorio de código» o «Demo desplegada»"},"url":{"type":"string","description":"URL https completa"},"descripcion":{"type":"string","description":"Una línea opcional que explica qué es"}},"required":["titulo","url"]}}}),
         json!({"type":"function","function":{"name":"proponer_ficha_cliente","description":"Propone llenar la FICHA DEL CLIENTE (empresa y contacto principal) con datos que investigaste o que la persona dio. Es el lugar de estos datos: NO los dejes en una nota. Queda PENDIENTE: una persona la confirma y entonces se guardan en la ficha. Incluye solo datos que sepas con certeza; omite lo que no encontraste.","parameters":{"type":"object","properties":{"cliente":{"type":"object","properties":{"razonSocial":{"type":"string"},"nit":{"type":"string","description":"Solo dígitos, 8 a 11"},"sector":{"type":"string"},"ciudad":{"type":"string"},"pais":{"type":"string"},"sitioWeb":{"type":"string"},"tamano":{"type":"string"}}},"contacto":{"type":"object","description":"Contacto principal; incluye siempre el nombre","properties":{"nombre":{"type":"string"},"cargo":{"type":"string"},"correo":{"type":"string"},"telefono":{"type":"string"}}},"fuentes":{"type":"string","description":"De dónde salió cada dato (páginas, documentos, la conversación)"}}}}}),
         json!({"type":"function","function":{"name":"consultar_puerta","description":"Lista los criterios de la puerta de la fase actual del proyecto (los que una persona marca para pasar a la siguiente fase) y cuáles ya están marcados. Solo lectura.","parameters":{"type":"object","properties":{}}}}),
         json!({"type":"function","function":{"name":"proponer_criterio","description":"Propone marcar UN criterio de la puerta de la fase actual porque el trabajo de esta sesión lo cumple. Queda PENDIENTE: una persona (administrador) lo acepta o lo rechaza en el aviso sobre la conversación; tú no marcas nada. Antes usa consultar_puerta para ver los números.","parameters":{"type":"object","properties":{"indice":{"type":"integer","description":"Número del criterio (1, 2, 3…) tal como lo lista consultar_puerta"},"motivo":{"type":"string","description":"En qué se basa: qué se hizo o se decidió en la sesión (lo ve quien confirma)"}},"required":["indice","motivo"]}}}),
@@ -138,9 +139,32 @@ async fn fase_destino(st: &AppState, a: &Value, c: &CtxHerr<'_>) -> Result<Strin
     Ok(pedida.to_string())
 }
 
+/// Solo se muestran enlaces a lugares propios: el repositorio de la organización, las demos publicadas y el portal. Nada de URLs arbitrarias
+/// (una página o un archivo no pueden colar un enlace en el chat).
+pub(super) fn enlace_permitido(url: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(url) else { return false };
+    if u.scheme() != "https" || !u.username().is_empty() || u.password().is_some() {
+        return false;
+    }
+    let h = u.host_str().unwrap_or("");
+    (h == "github.com" && u.path().to_lowercase().starts_with("/architech-ia/")) || h.ends_with(&format!(".{}", crate::motor::despliegue::DOMINIO)) || h == "portal.architechia.co"
+}
+
+fn mostrar_enlace(a: &Value) -> String {
+    let (titulo, url) = (a["titulo"].as_str().unwrap_or("").trim(), a["url"].as_str().unwrap_or("").trim());
+    if titulo.is_empty() || url.is_empty() {
+        return "Error: faltan el título o la URL.".into();
+    }
+    if !enlace_permitido(url) {
+        return "Error: solo se muestran enlaces al repositorio de la organización en GitHub, a las demos (…demos.architechia.co) o al portal.".into();
+    }
+    format!("Tarjeta de enlace lista: «{titulo}». Debajo de tu respuesta aparece una tarjeta para abrirlo.")
+}
+
 /// Ejecuta una de estas herramientas. `None` si el nombre no es de este módulo.
 pub(super) async fn ejecutar(st: &AppState, nombre: &str, a: &Value, c: &CtxHerr<'_>) -> Option<String> {
     match nombre {
+        "mostrar_enlace" => Some(mostrar_enlace(a)),
         "buscar_en_web" | "abrir_pagina" => {
             c.uso_web.store(true, Ordering::SeqCst);
             Some(web(st, nombre, a).await)
@@ -778,8 +802,10 @@ async fn escribir(st: &AppState, nombre: &str, a: &Value, c: &CtxHerr<'_>) -> St
             } else {
                 ("Desplegar el proyecto a producción", "El despliegue quedó PROPUESTO: un administrador debe confirmarlo en el aviso de la conversación. Recuérdale que solo se despliega lo ya fusionado en main. No lo des por hecho.")
             };
+            let nombre_sol = fetch_text_opt(&st.pool, r#"SELECT nombre FROM "Solucion" WHERE id = $1"#, &[B::T(c.solucion_id.into())]).await.ok().flatten().unwrap_or_default();
+            let url_prevista = format!("https://{}{}.{}", crate::motor::despliegue::slug_deploy(&nombre_sol), if pruebas { "-pruebas" } else { "" }, crate::motor::despliegue::DOMINIO);
             match crear_accion(st, c.solucion_id, c.sesion_id, "DESPLIEGUE", titulo, json!({ "nota": nota, "migrar": migrar, "entorno": if pruebas { "pruebas" } else { "produccion" }, "rama": rama, "revertir": revertir, "base": base, "semilla": semilla }), "Un despliegue siempre lo confirma un administrador").await {
-                Ok(_) => aviso.into(),
+                Ok(_) => if revertir { aviso.into() } else { format!("{aviso} URL prevista: {url_prevista}") },
                 Err(_) => "Error: no se pudo dejar el despliegue pendiente.".into(),
             }
         }
