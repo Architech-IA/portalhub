@@ -1068,7 +1068,7 @@ async fn arquitectura_generar(State(st): State<AppState>, o: Opcional, Path(id):
             msg.to_string()
         }
     };
-    let salida = llm::call_open_code(&st, SYSTEM_ARQ, &format!("Contexto completo del proyecto:\n\n{contexto}\n\nGenera el diagrama de arquitectura de componentes."), &format!("arq-{id}"), 3000, 150).await;
+    let salida = llm::call_open_code(&st, SYSTEM_ARQ, &format!("Contexto completo del proyecto:\n\n{contexto}\n\nGenera el diagrama de arquitectura de componentes."), &format!("arq-{id}"), 32000, 280).await;
     let salida = match salida {
         Ok(s) => s,
         Err(e) => {
