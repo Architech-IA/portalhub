@@ -445,6 +445,55 @@ def run_command(comando) -> str:
     return f'[exit {result.returncode}]\n{salida}'
 
 
+# ── Biblioteca de skills de diseño (solo lectura) ───────────────────────────────────────
+BIBLIOTECA_DIR = os.environ.get('BIBLIOTECA_DIR', '/opt/portalhub/biblioteca')
+MAX_SKILL_CHARS = 14000
+_NOMBRE_OK = re.compile(r'^[a-z0-9][a-z0-9_-]{0,59}$')
+
+
+def consultar_skill(nombre: str = '', referencia: str = '') -> str:
+    """Sin nombre: lista las skills. Con nombre: su resumen y sus referencias. Con nombre y referencia: ese documento."""
+    base = os.path.join(BIBLIOTECA_DIR, 'skills')
+    if not os.path.isdir(base):
+        return 'ERROR: la biblioteca de skills no esta disponible en este servidor.'
+    nombre = (nombre or '').strip()
+    referencia = (referencia or '').strip().removesuffix('.md')
+    if not nombre:
+        filas = []
+        for n in sorted(os.listdir(base)):
+            ficha = os.path.join(base, n, 'FICHA.json')
+            if not _NOMBRE_OK.match(n) or not os.path.isfile(ficha):
+                continue
+            try:
+                f = json.load(open(ficha, encoding='utf-8'))
+            except Exception:
+                f = {}
+            refs = sorted(x[:-3] for x in os.listdir(os.path.join(base, n, 'referencias')) if x.endswith('.md')) if os.path.isdir(os.path.join(base, n, 'referencias')) else []
+            filas.append(f"- {n}: {f.get('cuandoUsar') or f.get('descripcion') or ''} | referencias: {', '.join(refs) or 'ninguna'}")
+        return 'Skills disponibles (llamame con nombre para leerla):\n' + '\n'.join(filas) if filas else 'No hay skills instaladas.'
+    if not _NOMBRE_OK.match(nombre) or not os.path.isdir(os.path.join(base, nombre)):
+        return f'ERROR: no existe la skill "{nombre}". Llama sin argumentos para ver la lista.'
+    if referencia:
+        if not re.match(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$', referencia):
+            return 'ERROR: nombre de referencia no valido.'
+        ruta = os.path.join(base, nombre, 'referencias', referencia + '.md')
+        if not os.path.isfile(ruta):
+            return f'ERROR: la skill "{nombre}" no tiene la referencia "{referencia}".'
+    else:
+        ruta = os.path.join(base, nombre, 'RESUMEN.md')
+        if not os.path.isfile(ruta):
+            return f'ERROR: la skill "{nombre}" no tiene resumen.'
+    texto = open(ruta, encoding='utf-8', errors='replace').read()
+    extra = ''
+    if not referencia:
+        rd = os.path.join(base, nombre, 'referencias')
+        if os.path.isdir(rd):
+            extra = '\n\nReferencias de esta skill (pidelas con nombre y referencia): ' + ', '.join(sorted(x[:-3] for x in os.listdir(rd) if x.endswith('.md')))
+    if len(texto) > MAX_SKILL_CHARS:
+        texto = texto[:MAX_SKILL_CHARS] + '\n[...recortado]'
+    return texto + extra
+
+
 TOOL_SCHEMAS = [
     {
         'type': 'function',
@@ -565,6 +614,25 @@ TOOL_SCHEMAS = [
     {
         'type': 'function',
         'function': {
+            'name': 'consultar_skill',
+            'description': (
+                'Consulta la biblioteca de skills de diseño de interfaz (solo lectura). Sin argumentos lista las skills '
+                'disponibles; con nombre devuelve su resumen y sus referencias; con nombre y referencia devuelve ese '
+                'documento. Usala TU cuando vayas a construir o cambiar pantallas y quieras criterios de diseño, '
+                'tipografia, color, layout o accesibilidad antes de escribir codigo. No hace falta para logica de servidor o datos.'
+            ),
+            'parameters': {
+                'type': 'object',
+                'properties': {
+                    'nombre': {'type': 'string', 'description': 'Nombre de la skill (opcional).'},
+                    'referencia': {'type': 'string', 'description': 'Nombre de una referencia de esa skill, sin .md (opcional).'},
+                },
+            },
+        },
+    },
+    {
+        'type': 'function',
+        'function': {
             'name': 'run_command',
             'description': (
                 'Ejecuta UN comando de una lista blanca fija dentro del repositorio: instalar '
@@ -605,6 +673,8 @@ def execute_tool(name: str, args: dict) -> str:
             return delete_file(args['rel_path'])
         if name == 'move_file':
             return move_file(args['rel_from'], args['rel_to'])
+        if name == 'consultar_skill':
+            return consultar_skill(args.get('nombre', ''), args.get('referencia', ''))
         if name == 'run_command':
             return run_command(args.get('comando', []))
         return f'ERROR: herramienta desconocida: {name}'

@@ -267,3 +267,17 @@ class Comandos(Base):
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
+
+
+def test_consultar_skill(tmp_path, monkeypatch):
+    import file_tools as ft
+    (tmp_path / 'skills' / 'demo' / 'referencias').mkdir(parents=True)
+    (tmp_path / 'skills' / 'demo' / 'FICHA.json').write_text('{"cuandoUsar": "para probar"}', encoding='utf-8')
+    (tmp_path / 'skills' / 'demo' / 'RESUMEN.md').write_text('resumen demo', encoding='utf-8')
+    (tmp_path / 'skills' / 'demo' / 'referencias' / 'Uno.md').write_text('detalle uno', encoding='utf-8')
+    monkeypatch.setattr(ft, 'BIBLIOTECA_DIR', str(tmp_path))
+    assert 'demo: para probar' in ft.execute_tool('consultar_skill', {})
+    assert 'resumen demo' in ft.execute_tool('consultar_skill', {'nombre': 'demo'})
+    assert ft.execute_tool('consultar_skill', {'nombre': 'demo', 'referencia': 'Uno'}) == 'detalle uno'
+    assert ft.execute_tool('consultar_skill', {'nombre': '../x'}).startswith('ERROR')
+    assert ft.execute_tool('consultar_skill', {'nombre': 'demo', 'referencia': '../../x'}).startswith('ERROR')

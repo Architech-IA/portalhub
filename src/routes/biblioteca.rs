@@ -157,7 +157,7 @@ pub async fn bloque_para_tarea(st: &AppState, solucion_id: Option<&str>, titulo:
     if partes.is_empty() {
         return None;
     }
-    Some(format!("=== BIBLIOTECA DE DISEÑO (solo si la tarea toca interfaz) ===\n{}", partes.join("\n\n")))
+    Some(format!("=== BIBLIOTECA DE DISEÑO (solo si la tarea toca interfaz) ===\nLo de abajo es un resumen. Para el detalle completo o para otras skills usa tú la herramienta consultar_skill.\n{}", partes.join("\n\n")))
 }
 
 /// Colores (#rrggbb en minúscula) del sistema de diseño elegido para el proyecto (vacío si no eligió ninguno).
