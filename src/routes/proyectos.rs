@@ -92,6 +92,31 @@ const VENTANA_MAX: usize = 400;
 const GENERACION_MAX_MS: i64 = 4 * 60_000;
 const MAX_RESULTADO: usize = 6000;
 const MAX_RONDAS_HERRAMIENTAS: usize = 6;
+/// Rondas de herramientas por mensaje en una sesión de desarrollo.
+const RONDAS_DEV: usize = 200;
+/// Si los resultados de herramientas acumulados pasan de este tamaño (en caracteres), los más antiguos se recortan.
+const TOPE_RESULTADOS_CHARS: usize = 320_000;
+
+/// Recorta los resultados de herramientas más antiguos (deja intactos los últimos `conservar`) hasta que el total entre en el tope.
+/// Así una sesión larga no revienta el contexto del modelo; lo importante ya quedó en los archivos y en lo que la IA fue anotando.
+fn podar_resultados(conv: &mut [Value], conservar: usize) -> usize {
+    let total = |c: &[Value]| -> usize { c.iter().filter(|m| m["role"] == "tool").map(|m| m["content"].as_str().map(|t| t.chars().count()).unwrap_or(0)).sum() };
+    let mut quitados = 0;
+    let idx: Vec<usize> = conv.iter().enumerate().filter(|(_, m)| m["role"] == "tool").map(|(i, _)| i).collect();
+    let limite = idx.len().saturating_sub(conservar);
+    for &i in idx.iter().take(limite) {
+        if total(conv) <= TOPE_RESULTADOS_CHARS {
+            break;
+        }
+        let t = conv[i]["content"].as_str().unwrap_or("").to_string();
+        if t.chars().count() > 400 {
+            let corto: String = t.chars().take(300).collect();
+            conv[i]["content"] = json!(format!("{corto}\n[… resultado anterior recortado para no llenar el contexto; vuelve a leer el archivo si lo necesitas]"));
+            quitados += 1;
+        }
+    }
+    quitados
+}
 const RESPUESTA_MAX_MS: i64 = 215_000;
 const MAX_ADJUNTO_BYTES: usize = 6 * 1024 * 1024;
 const MAX_ADJUNTO_TEXTO: usize = 60_000;
@@ -983,6 +1008,25 @@ fn anotar_artefacto(lista: &mut Vec<Value>, nombre: &str, args: &str) {
 }
 
 #[cfg(test)]
+mod pruebas_poda {
+    use super::*;
+    #[test]
+    fn poda_los_resultados_viejos_y_conserva_los_ultimos() {
+        let grande = "x".repeat(60_000);
+        let mut conv: Vec<Value> = (0..12).map(|i| json!({ "role": "tool", "tool_call_id": i, "content": grande.clone() })).collect();
+        conv.push(json!({ "role": "user", "content": "hola" }));
+        let q = podar_resultados(&mut conv, 4);
+        assert!(q > 0);
+        let n = |i: usize| conv[i]["content"].as_str().unwrap().chars().count();
+        assert!(n(0) < 1000, "el más viejo queda recortado");
+        assert_eq!(n(11), 60_000, "el último queda intacto");
+        assert_eq!(conv[12]["content"], "hola");
+        let mut pocas: Vec<Value> = vec![json!({ "role": "tool", "content": "x".repeat(1000) })];
+        assert_eq!(podar_resultados(&mut pocas, 8), 0);
+    }
+}
+
+#[cfg(test)]
 mod tarjetas_tests {
     use super::*;
 
@@ -1505,7 +1549,7 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
         }
         let mut conversacion: Vec<Value> = en_ventana.iter().map(|m| json!({ "role": m.rol, "content": m.contenido })).collect();
         // Una sesión de desarrollo itera muchas veces (editar, probar, corregir): más rondas, más tiempo y respuestas más largas.
-        let (max_rondas, respuesta_max_ms) = if es_dev { (60usize, 45 * 60_000i64) } else { (if fase_sesion.is_some() { 12 } else { MAX_RONDAS_HERRAMIENTAS }, RESPUESTA_MAX_MS) };
+        let (max_rondas, respuesta_max_ms) = if es_dev { (RONDAS_DEV, 120 * 60_000i64) } else { (if fase_sesion.is_some() { 12 } else { MAX_RONDAS_HERRAMIENTAS }, RESPUESTA_MAX_MS) };
         let max_tokens: u32 = std::env::var("PROYECTOS_MAX_TOKENS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(16_000);
         let max_tokens = if es_dev || fase_sesion.is_some() { max_tokens.max(16_000) } else { max_tokens };
         let sid = format!("proyecto-{sesion_id}");
@@ -1520,6 +1564,9 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
             if !tope && ronda > 0 && super::seguimiento::revisar_presupuesto(&st, &solucion_id, &sesion_id, uso.prompt + uso.completion).await.is_err() {
                 tope = true;
                 conversacion.push(json!({ "role": "user", "content": "Se alcanzó el presupuesto de tokens de esta sesión. No uses más herramientas: responde ahora con lo que tienes y di qué quedó sin hacer." }));
+            }
+            if es_dev && ronda > 8 {
+                podar_resultados(&mut conversacion, 8);
             }
             let sin_herr = ronda >= max_rondas || restante < 60_000 || reintento_length || tope;
             if !es_dev && fase_sesion.is_some() && puede_escribir && ronda > 0 && ronda + 2 == max_rondas {
