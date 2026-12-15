@@ -546,7 +546,7 @@ async fn env_borrar(State(st): State<AppState>, Path(id): Path<String>, Query(q)
 
 async fn crear_repositorio(State(st): State<AppState>, Json(b): Json<Value>) -> Response {
     let (Some(sol), Some(nombre)) = (texto(&b, "solucionId"), texto(&b, "nombre")) else { return json_err(StatusCode::BAD_REQUEST, "solucionId y nombre requeridos") };
-    match repo::crear_repositorio_para_solucion(&st, &sol, &nombre, b["privado"] != false).await {
+    match repo::crear_repositorio_para_solucion(&st, &sol, &nombre, b["privado"] != false, b["demo"] == true).await {
         Ok(r) => Json(r).into_response(),
         Err(e) => json_err(StatusCode::BAD_REQUEST, e),
     }
@@ -687,7 +687,7 @@ async fn herramienta_agente(State(st): State<AppState>, Json(b): Json<Value>) ->
     match accion.as_str() {
         "crear_repositorio" => {
             let nombre = texto(&b, "nombre").unwrap_or_else(|| despliegue::slug_deploy(&nombre_sol));
-            match repo::crear_repositorio_para_solucion(&st, &sid, &nombre, b["privado"] != false).await {
+            match repo::crear_repositorio_para_solucion(&st, &sid, &nombre, b["privado"] != false, false).await {
                 Ok(r) => {
                     traza(format!("El agente creó/asoció el repositorio {}", r["repoName"].as_str().unwrap_or(""))).await;
                     resp(true, format!("{}: {} ({}). Ya quedó asociado a la Solución; el worktree de esta tarea se arma desde él en la próxima tarea.", if r["creado"] == true { "Repositorio creado" } else { "El repositorio ya existía en GitHub y se asoció" }, r["url"].as_str().unwrap_or(""), if b["privado"] == false { "público" } else { "privado" }))

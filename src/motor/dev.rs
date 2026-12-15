@@ -11,7 +11,7 @@ use std::{
 
 use serde_json::{json, Value};
 
-use super::repo::{dir_worktrees, git, git_con_credenciales, resolver_repo, sh_salida, R};
+use super::repo::{dir_worktrees, git, git_con_credenciales, resolver_repo_de, sh_salida, R};
 use crate::{
     state::AppState,
     util::{fetch_json_opt, B},
@@ -142,8 +142,14 @@ fn seguro(ws: &Path, ruta: &str) -> R<PathBuf> {
 }
 
 // ── Espacio de trabajo ──────────────────────────────────────────────────────────────────────
-async fn validar_repo(st: &AppState, sol: &str) -> R<()> {
-    let fila = fetch_json_opt(&st.pool, r#"SELECT jsonb_build_object('repositorio', repositorio) FROM "Solucion" WHERE id = $1"#, &[B::T(sol.into())]).await.map_err(|e| e.to_string())?;
+/// Las sesiones de la actividad «Construir la demo» trabajan en el repositorio de la demo, no en el del proyecto final.
+async fn es_demo(st: &AppState, sid: &str) -> bool {
+    crate::util::fetch_text_opt(&st.pool, r#"SELECT "actividadClave" FROM "ProyectoSesion" WHERE id = $1"#, &[B::T(sid.into())]).await.ok().flatten().as_deref() == Some("construir_demo")
+}
+
+async fn validar_repo(st: &AppState, sol: &str, demo: bool) -> R<()> {
+    let col = if demo { "\"repositorioDemo\"" } else { "repositorio" };
+    let fila = fetch_json_opt(&st.pool, &format!(r#"SELECT jsonb_build_object('repositorio', {col}) FROM "Solucion" WHERE id = $1"#), &[B::T(sol.into())]).await.map_err(|e| e.to_string())?;
     let repo = fila.as_ref().and_then(|f| f["repositorio"].as_str()).map(str::trim).unwrap_or("");
     if repo.is_empty() {
         return Err("Este proyecto NO tiene repositorio de código asociado, así que no hay dónde desarrollar. Pídele a la persona que asocie uno (la herramienta crear_repositorio o el Hub de la solución) antes de seguir.".into());
@@ -165,8 +171,9 @@ async fn espacio(st: &AppState, sol: &str, sid: &str) -> R<(PathBuf, String, Pat
     if sid.trim().is_empty() || sol.trim().is_empty() {
         return Err("Faltan solucionId o sesionId.".into());
     }
-    validar_repo(st, sol).await?;
-    let raiz = resolver_repo(st, Some(sol)).await?;
+    let demo = es_demo(st, sid).await;
+    validar_repo(st, sol, demo).await?;
+    let raiz = resolver_repo_de(st, Some(sol), demo).await?;
     let (ws, rama) = (ruta_ws(sid), rama_de(sid));
     if ws.join(".git").exists() {
         return Ok((ws, rama, raiz));
@@ -1620,7 +1627,7 @@ pub async fn manejar(st: &AppState, accion: &str, b: &Value) -> R<Value> {
         return variables(&sol, b);
     }
     if accion == "estado" {
-        validar_repo(st, &sol).await?;
+        validar_repo(st, &sol, es_demo(st, &sid).await).await?;
         let ws = ruta_ws(&sid);
         if !ws.join(".git").exists() {
             return Ok(json!({ "existe": false, "rama": rama_de(&sid) }));

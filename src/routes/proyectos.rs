@@ -1378,7 +1378,8 @@ async fn ejecutar_herramienta(st: &AppState, nombre: &str, args_json: &str, c: &
                     return Ok("Error: falta «nombre».".into());
                 }
                 let privado = a["privado"] != Value::Bool(false);
-                match crate::routes::motor::pedir_repositorio(st, c.solucion_id, &nombre, privado).await {
+                let es_construir = fetch_text_opt(&st.pool, r#"SELECT "actividadClave" FROM "ProyectoSesion" WHERE id = $1"#, &[B::T(c.sesion_id.into())]).await.ok().flatten().as_deref() == Some(ACTIVIDAD_CONSTRUIR);
+                match crate::routes::motor::pedir_repositorio(st, c.solucion_id, &nombre, privado, es_construir).await {
                     Ok(r) => format!(
                         "{}: {} ({}). Ya quedó guardado en el proyecto — contáselo a la persona con el link.",
                         if r["creado"] == true { "Repositorio creado" } else { "Repositorio ya existía en GitHub, se asoció igual" },
@@ -1465,7 +1466,7 @@ fn base_prompt(nombre: &str) -> String {
 /// Clave de la actividad de la fase Demo/MVP cuya sesión programa de verdad: recibe las herramientas de código como una sesión de Desarrollo.
 const ACTIVIDAD_CONSTRUIR: &str = "construir_demo";
 
-const INSTRUCCIONES_CONSTRUIR: &str = "\n\nACTIVIDAD «CONSTRUIR LA DEMO O EL MVP»: en esta sesión SÍ construyes la demo tú mismo, con código real; no te limites a planificar ni a proponer tareas. Orden de trabajo: (1) lee la spec de la demo, el diseño técnico, el estilo visual elegido y el backlog; si algo bloquea de verdad, di qué es y pregunta solo eso; (2) si el proyecto no tiene repositorio, propón el nombre y créalo con crear_repositorio cuando la persona lo confirme en un mensaje aparte; (3) construye por partes pequeñas: si el backlog ya tiene tareas, sigue su orden (dev_tomar_tarea … dev_cerrar_tarea); si no las tiene, divide la spec en partes tú mismo y dile a la persona cuáles son; (4) compila, prueba y verifica la interfaz después de cada parte; haz dev_commit al pasar; (5) cuando haya algo desplegable, recuerda a la persona que debe subir y fusionar tu rama con el botón «Desarrollo»; después, proponer_despliegue. Cada vez que haya una URL que la persona deba abrir (el repositorio, la demo, una copia de pruebas), muéstrala con la herramienta mostrar_enlace en vez de pegarla suelta. Límites de este entorno que debes respetar: no existe «npx create-next-app» aquí, así que escribe package.json y los archivos del proyecto tú mismo con dev_escribir e instala con «npm install»; compilar no tiene internet, así que no uses fuentes de Google (next/font/google) ni recursos externos: usa fuentes del sistema o archivos locales; las pruebas, el build y las migraciones corren sin red. Si la spec y el estilo visual se contradicen, no construyas esa parte: pregúntalo una vez.";
+const INSTRUCCIONES_CONSTRUIR: &str = "\n\nACTIVIDAD «CONSTRUIR LA DEMO O EL MVP»: en esta sesión SÍ construyes la demo tú mismo, con código real; no te limites a planificar ni a proponer tareas. Orden de trabajo: (1) lee la spec de la demo, el diseño técnico, el estilo visual elegido y el backlog; si algo bloquea de verdad, di qué es y pregunta solo eso; (2) el repositorio de la demo es PROPIO y distinto del que tendrá el proyecto final en la ejecución: si aún no existe, propón un nombre terminado en «-demo» y créalo con crear_repositorio cuando la persona lo confirme en un mensaje aparte (no uses el repositorio del proyecto, aunque exista); (3) construye por partes pequeñas: si el backlog ya tiene tareas, sigue su orden (dev_tomar_tarea … dev_cerrar_tarea); si no las tiene, divide la spec en partes tú mismo y dile a la persona cuáles son; (4) compila, prueba y verifica la interfaz después de cada parte; haz dev_commit al pasar; (5) cuando haya algo desplegable, recuerda a la persona que debe subir y fusionar tu rama con el botón «Desarrollo»; el despliegue de la demo en su propia URL todavía no está separado del proyecto final: NO uses proponer_despliegue; di a la persona que ese paso queda pendiente. Cada vez que haya una URL que la persona deba abrir (el repositorio, la demo, una copia de pruebas), muéstrala con la herramienta mostrar_enlace en vez de pegarla suelta. Límites de este entorno que debes respetar: no existe «npx create-next-app» aquí, así que escribe package.json y los archivos del proyecto tú mismo con dev_escribir e instala con «npm install»; compilar no tiene internet, así que no uses fuentes de Google (next/font/google) ni recursos externos: usa fuentes del sistema o archivos locales; las pruebas, el build y las migraciones corren sin red. Si la spec y el estilo visual se contradicen, no construyas esa parte: pregúntalo una vez.";
 
 fn por_tipo(tipo: &str) -> &'static str {
     match tipo {
@@ -1650,7 +1651,11 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
 
         let ctx = construir_contexto(&st, &solucion_id, Some(&s), &usuario_id, ultimo_usuario.map(|m| m.contenido.as_str())).await.map_err(|e| e.to_string())?.ok_or("El proyecto ya no existe.")?;
         let primer_mensaje = msgs.len() == 1;
-        let sin_repo = ctx.sol["repositorio"].as_str().map(|r| r.is_empty()).unwrap_or(true) && (s["actividadClave"].as_str() == Some(ACTIVIDAD_CONSTRUIR) || !en_preventa(&st, &s).await);
+        let sin_repo = if s["actividadClave"].as_str() == Some(ACTIVIDAD_CONSTRUIR) {
+            fetch_text_opt(&st.pool, r#"SELECT COALESCE("repositorioDemo", '') FROM "Solucion" WHERE id = $1"#, &[B::T(solucion_id.clone())]).await.ok().flatten().map(|r| r.trim().is_empty()).unwrap_or(true)
+        } else {
+            ctx.sol["repositorio"].as_str().map(|r| r.is_empty()).unwrap_or(true) && !en_preventa(&st, &s).await
+        };
         let rol_txt = texto_del_rol(&st, &s).await;
         let mut system = sistema_para(&st, s["tipo"].as_str().unwrap_or("LIBRE"), rol_txt.as_deref(), ctx.sol["nombre"].as_str().unwrap_or(""), &ctx.texto, sin_repo, primer_mensaje).await;
         system.push_str(&estilo::para_prompt(&st, &solucion_id).await);

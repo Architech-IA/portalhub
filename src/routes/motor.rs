@@ -36,6 +36,6 @@ pub async fn llamar_t(st: &AppState, ruta: &str, cuerpo: Value, segundos: u64) -
 }
 
 /// `crear_repositorio` del asistente de proyectos.
-pub async fn pedir_repositorio(st: &AppState, solucion_id: &str, nombre: &str, privado: bool) -> Result<Value, String> {
-    llamar(st, "/internal/crear-repositorio", json!({ "solucionId": solucion_id, "nombre": nombre, "privado": privado })).await
+pub async fn pedir_repositorio(st: &AppState, solucion_id: &str, nombre: &str, privado: bool, demo: bool) -> Result<Value, String> {
+    llamar(st, "/internal/crear-repositorio", json!({ "solucionId": solucion_id, "nombre": nombre, "privado": privado, "demo": demo })).await
 }

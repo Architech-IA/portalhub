@@ -209,15 +209,20 @@ async fn politica_por_defecto(local: &Path) {
 }
 
 /// Crea (o reutiliza) un repositorio de GitHub para una Solución y lo asocia. No pisa uno ya asociado.
-pub async fn crear_repositorio_para_solucion(st: &AppState, solucion_id: &str, nombre: &str, privado: bool) -> R<Value> {
-    let sol = fetch_json_opt(&st.pool, r#"SELECT jsonb_build_object('repositorio', repositorio) FROM "Solucion" WHERE id = $1"#, &[B::T(solucion_id.into())]).await.map_err(|e| e.to_string())?;
+/// `demo`: el repositorio de la demo (campo aparte, nombre terminado en «-demo»), distinto del del proyecto final.
+pub async fn crear_repositorio_para_solucion(st: &AppState, solucion_id: &str, nombre: &str, privado: bool, demo: bool) -> R<Value> {
+    let col = if demo { "\"repositorioDemo\"" } else { "repositorio" };
+    let sol = fetch_json_opt(&st.pool, &format!(r#"SELECT jsonb_build_object('repositorio', {col}) FROM "Solucion" WHERE id = $1"#), &[B::T(solucion_id.into())]).await.map_err(|e| e.to_string())?;
     let Some(sol) = sol else { return Err("La Solución no existe.".into()) };
     if let Some(r) = sol["repositorio"].as_str().map(str::trim).filter(|x| !x.is_empty()) {
-        return Err(format!("Esta Solución ya tiene un repositorio asociado ({r}). Si hay que cambiarlo, se saca primero a mano desde el Hub de la Solución."));
+        return Err(format!("Esta Solución ya tiene un repositorio {}asociado ({r}). Si hay que cambiarlo, se saca primero a mano desde el Hub de la Solución.", if demo { "de la demo " } else { "" }));
     }
-    let repo = slug_repo(nombre);
+    let mut repo = slug_repo(nombre);
+    if demo && !repo.ends_with("-demo") {
+        repo = format!("{repo}-demo");
+    }
     let (_, creado) = asegurar_repo_externo(st, &repo, privado).await?;
-    exec(&st.pool, r#"UPDATE "Solucion" SET repositorio = $1, "updatedAt" = NOW() WHERE id = $2"#, &[B::T(repo.clone()), B::T(solucion_id.into())]).await.map_err(|e| e.to_string())?;
+    exec(&st.pool, &format!(r#"UPDATE "Solucion" SET {col} = $1, "updatedAt" = NOW() WHERE id = $2"#), &[B::T(repo.clone()), B::T(solucion_id.into())]).await.map_err(|e| e.to_string())?;
     Ok(json!({ "repoName": repo, "url": format!("https://github.com/{}/{repo}", org_github()), "creado": creado }))
 }
 
@@ -229,15 +234,24 @@ pub(super) fn nombre_de_repo(valor: &str) -> String {
 
 /// Dónde vive el código de una Solución: el repo del portal o uno independiente (clonado aparte).
 pub async fn resolver_repo(st: &AppState, solucion_id: Option<&str>) -> R<PathBuf> {
+    resolver_repo_de(st, solucion_id, false).await
+}
+
+/// Igual, pero `demo` apunta al repositorio de la demo (campo aparte); ahí nunca se cae al portal.
+pub async fn resolver_repo_de(st: &AppState, solucion_id: Option<&str>, demo: bool) -> R<PathBuf> {
     let portal = || PathBuf::from(ruta_portal());
     let Some(id) = solucion_id.filter(|s| !s.is_empty()) else { return Ok(portal()) };
-    let fila = fetch_json_opt(&st.pool, r#"SELECT jsonb_build_object('repositorio', repositorio) FROM "Solucion" WHERE id = $1"#, &[B::T(id.into())]).await.map_err(|e| e.to_string())?;
+    let col = if demo { "\"repositorioDemo\"" } else { "repositorio" };
+    let fila = fetch_json_opt(&st.pool, &format!(r#"SELECT jsonb_build_object('repositorio', {col}) FROM "Solucion" WHERE id = $1"#), &[B::T(id.into())]).await.map_err(|e| e.to_string())?;
     let crudo = fila.as_ref().and_then(|f| f["repositorio"].as_str()).map(str::trim).unwrap_or("").to_string();
+    if demo && (crudo.is_empty() || crudo == "portal-architechia") {
+        return Err("La demo todavía no tiene su repositorio propio: créalo con crear_repositorio.".into());
+    }
     if crudo.is_empty() || crudo == "portal-architechia" {
         return Ok(portal());
     }
     let repo = nombre_de_repo(&crudo);
-    if repo == "portal-architechia" {
+    if repo == "portal-architechia" && !demo {
         return Ok(portal());
     }
     Ok(asegurar_repo_externo(st, &repo, true).await?.0)
