@@ -514,3 +514,23 @@ mod pruebas {
         assert_eq!(nombre_de_repo("mi-repo"), "mi-repo");
     }
 }
+
+/// Borra el repositorio en GitHub (necesita que el token tenga permiso para borrar repositorios). Devuelve un texto si no se pudo.
+pub async fn borrar_repo_github(st: &AppState, repositorio: &str) -> Result<(), String> {
+    if st.cfg.github_token.is_none() {
+        return Err("Falta GITHUB_TOKEN en el entorno.".into());
+    }
+    let org = org_github();
+    let r = github_api(st, &format!("/repos/{org}/{repositorio}"), reqwest::Method::DELETE, None).await?;
+    match r.status().as_u16() {
+        204 => Ok(()),
+        404 => Ok(()), // ya no existía
+        403 => Err(format!("GitHub no dejó borrar {org}/{repositorio}: el token no tiene permiso de borrar repositorios. Bórralo tú en GitHub › Settings › Danger zone.")),
+        c => Err(format!("GitHub respondió {c} al borrar {org}/{repositorio}.")),
+    }
+}
+
+pub const REPOS_PROTEGIDOS: [&str; 3] = ["portalhub", "portal-architechia", "portal"];
+pub fn dir_repo_externo(repositorio: &str) -> std::path::PathBuf {
+    Path::new(REPOS_EXTERNOS).join(repositorio)
+}

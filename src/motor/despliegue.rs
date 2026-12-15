@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use super::repo::{resolver_repo, sh, slug_texto, R};
 use crate::{
     state::AppState,
-    util::{exec, fetch_json_opt, B},
+    util::{exec, fetch_json, fetch_json_opt, B},
 };
 
 const DEPLOYS: &str = "/root/deploys";
@@ -219,6 +219,25 @@ server {
     client_max_body_size 20M;
 
     error_page 502 503 504 = /__despertar;
+    error_page 401 = @entrar;
+
+    # Puerta única: solo el equipo (SUPERADMIN/ADMIN del portal). Ver src/routes/demo_gate.rs
+    location = /_gate {
+        internal;
+        proxy_pass http://127.0.0.1:3100/api/demo-gate/verify;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header X-Demo-Host $host;
+        proxy_set_header X-Original-Method $request_method;
+    }
+    location = /_gate/callback {
+        proxy_pass http://127.0.0.1:3100/api/demo-gate/callback;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+    location @entrar {
+        return 302 https://portal.architechia.co/api/demo-gate/entrar?d=$host&r=$request_uri;
+    }
     location = /__despertar {
         internal;
         proxy_pass http://127.0.0.1:3100/api/publico/despertar/@SLUG@;
@@ -227,6 +246,7 @@ server {
     }
 
     location / {
+        auth_request /_gate;
         proxy_pass http://localhost:@PUERTO@;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
@@ -581,6 +601,83 @@ pub async fn limpiar_pruebas_vencidas() {
             retirar_slug(slug).await;
         }
     }
+}
+
+/// Desmonta TODO lo que existe de una demo: contenedores, imágenes, base de datos (con su volumen y red), Nginx, variables,
+/// entorno de pruebas, copia local del repositorio, entrada del catálogo y, si se pide, el repositorio en GitHub.
+/// Con `simular` solo dice qué borraría. No toca el monorepo ni repos compartidos con otra Solución.
+pub async fn desmontar(st: &AppState, solucion_id: &str, borrar_repo: bool, simular: bool) -> R<Value> {
+    let sol = sol_campos(st, solucion_id).await?;
+    let nombre = sol["nombre"].as_str().unwrap_or("").to_string();
+    let slug = slug_deploy(&nombre);
+    let mut items: Vec<Value> = vec![];
+    let mut avisos: Vec<String> = vec![];
+    let mut anota = |tipo: &str, nom: String| items.push(json!({ "tipo": tipo, "nombre": nom }));
+
+    // Contenedores de la app: el actual y cualquiera que quede de despliegues anteriores (nombre exacto demo-<slug>-<número>).
+    let mut apps: Vec<String> = sh("docker", &["ps", "-a", "--filter", &format!("name=^demo-{slug}-[0-9]+$"), "--format", "{{.Names}}"], None, 60).await.unwrap_or_default().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    if let Some(c) = sol["deployContainerName"].as_str().filter(|c| c.starts_with("demo-") && !apps.iter().any(|a| a == c)) {
+        apps.push(c.to_string());
+    }
+    for a in &apps { anota("contenedor", a.clone()) }
+    let db = format!("demo-db-{slug}");
+    let hay_db = sh("docker", &["ps", "-a", "--filter", &format!("name=^{db}$"), "--format", "{{.Names}}"], None, 60).await.map(|o| !o.trim().is_empty()).unwrap_or(false);
+    if hay_db { anota("base de datos", db.clone()) }
+    let vol = sol["dbVolumeName"].as_str().filter(|v| v.starts_with("demo-db-")).map(String::from).unwrap_or_else(|| db.clone());
+    if sh("docker", &["volume", "ls", "-q", "--filter", &format!("name=^{vol}$")], None, 60).await.map(|o| !o.trim().is_empty()).unwrap_or(false) { anota("volumen de datos", vol.clone()) }
+    let imagenes: Vec<String> = sh("docker", &["images", "--format", "{{.Repository}}:{{.Tag}}", "--filter", &format!("reference=demo-image-{slug}")], None, 60).await.unwrap_or_default().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    for i in &imagenes { anota("imagen", i.clone()) }
+    let red = format!("demo-net-{slug}");
+    if sh("docker", &["network", "ls", "-q", "--filter", &format!("name=^{red}$")], None, 60).await.map(|o| !o.trim().is_empty()).unwrap_or(false) { anota("red", red.clone()) }
+    if Path::new(&ruta_nginx(&slug)).exists() { anota("Nginx", ruta_nginx(&slug)) }
+    if ruta_env(&nombre).exists() { anota("variables de entorno", "archivo de variables (sus valores no se muestran)".into()) }
+    let pr = format!("{slug}-pruebas");
+    if !sh("docker", &["ps", "-a", "--filter", &format!("label=demo-pruebas={pr}"), "--format", "{{.Names}}"], None, 60).await.unwrap_or_default().trim().is_empty() { anota("entorno de pruebas", pr.clone()) }
+    let cat = fetch_json(&st.pool, r#"SELECT COALESCE(jsonb_agg(slug), '[]'::jsonb) FROM "DemoCatalogo" WHERE "solucionId"=$1"#, &[B::T(solucion_id.into())]).await.unwrap_or_else(|_| json!([]));
+    for c in cat.as_array().cloned().unwrap_or_default() { anota("entrada del catálogo", c.as_str().unwrap_or("").to_string()) }
+
+    // Repositorio: solo uno independiente (nombre válido), que no sea del portal y que ninguna otra Solución use.
+    let repo = sol["repositorio"].as_str().map(str::trim).filter(|r| !r.is_empty()).map(String::from);
+    let mut repo_ok: Option<String> = None;
+    if let Some(r) = &repo {
+        let otras = fetch_json(&st.pool, r#"SELECT to_jsonb(count(*)) FROM "Solucion" WHERE repositorio=$1 AND id<>$2"#, &[B::T(r.clone()), B::T(solucion_id.into())]).await.ok().and_then(|v| v.as_i64()).unwrap_or(1);
+        if super::repo::slug_repo(r) != *r || super::repo::REPOS_PROTEGIDOS.contains(&r.as_str()) { avisos.push(format!("El repositorio «{r}» no es uno independiente de esta demo: no se toca.")) }
+        else if otras > 0 { avisos.push(format!("El repositorio «{r}» lo usa otra Solución: no se toca.")) }
+        else { repo_ok = Some(r.clone()) }
+    }
+    if let Some(r) = &repo_ok {
+        if super::repo::dir_repo_externo(r).exists() { anota("copia local del repositorio", format!("/root/repos/{r}")) }
+        if borrar_repo { anota("repositorio en GitHub", r.clone()) }
+    }
+    if simular {
+        return Ok(json!({ "simulado": true, "items": items, "avisos": avisos, "nombre": nombre }));
+    }
+
+    for a in &apps { let _ = sh("docker", &["rm", "-f", a], None, 60).await; }
+    quitar_base(&slug).await;
+    if vol != db { let _ = sh("docker", &["volume", "rm", &vol], None, 60).await; }
+    for i in &imagenes { let _ = sh("docker", &["rmi", "-f", i], None, 120).await; }
+    let _ = sh("docker", &["network", "rm", &red], None, 60).await;
+    let _ = std::fs::remove_file(ruta_nginx(&slug));
+    let _ = std::fs::remove_file(ruta_env(&nombre));
+    retirar_slug(&pr).await;
+    match sh("nginx", &["-t"], None, 60).await {
+        Ok(_) => { let _ = sh("systemctl", &["reload", "nginx"], None, 60).await; }
+        Err(e) => avisos.push(format!("Nginx no recargó ({}); revisa su configuración.", e.chars().take(120).collect::<String>())),
+    }
+    let _ = exec(&st.pool, r#"DELETE FROM "DemoCatalogo" WHERE "solucionId"=$1"#, &[B::T(solucion_id.into())]).await;
+    let mut quitar_repo = false;
+    if let Some(r) = &repo_ok {
+        let dir = super::repo::dir_repo_externo(r);
+        if dir.exists() {
+            match std::fs::remove_dir_all(&dir) { Ok(_) => quitar_repo = true, Err(e) => avisos.push(format!("No se pudo borrar la copia local: {e}")) }
+        } else { quitar_repo = true }
+        if borrar_repo {
+            if let Err(e) = super::repo::borrar_repo_github(st, r).await { avisos.push(e); quitar_repo = false }
+        }
+    }
+    exec(&st.pool, &format!(r#"UPDATE "Solucion" SET "deployUrl"=NULL, "deployPort"=NULL, "deployContainerName"=NULL, "deployStatus"=NULL, "deployedAt"=NULL, "dbContainerName"=NULL, "dbNetworkName"=NULL, "dbVolumeName"=NULL, "dbStatus"=NULL, "dbProvisionedAt"=NULL, "infraFijada"=false{}, "updatedAt"=NOW() WHERE id=$1"#, if quitar_repo && borrar_repo { r#", repositorio=NULL"# } else { "" }), &[B::T(solucion_id.into())]).await.map_err(|e| e.to_string())?;
+    Ok(json!({ "simulado": false, "items": items, "avisos": avisos, "nombre": nombre }))
 }
 
 /// Redeploy sin downtime: el contenedor nuevo se levanta en un puerto aparte y se confirma sano antes de

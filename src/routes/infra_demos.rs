@@ -22,7 +22,7 @@ use crate::{
     error::{ApiError, ApiResult},
     session::Session,
     state::AppState,
-    util::{exec, fetch_json, fetch_json_opt, new_id, B},
+    util::{exec, fetch_json, fetch_json_opt, fetch_text_opt, new_id, B},
 };
 
 pub fn router() -> Router<AppState> {
@@ -33,6 +33,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/infra/demos/{id}/reglas", put(reglas))
         .route("/api/infra/memoria", get(memoria))
         .route("/api/infra/demos/{id}/historial", get(historial))
+        .route("/api/infra/demos/{id}/desmontar", post(desmontar))
         .route("/api/infra/demos/{id}/{accion}", post(accion))
         .route("/api/publico/despertar/{slug}", get(despertar))
 }
@@ -58,6 +59,26 @@ async fn registrar(st: &AppState, usuario: Option<&str>, id: &str, accion: &str,
         &[B::T(new_id()), B::T(id.into()), B::OT(usuario.map(String::from)), B::T(accion.into()), B::Bo(ok), B::T(detalle.chars().take(300).collect())],
     )
     .await;
+}
+
+/// Borra todo lo de una demo. Sin `confirmar` (o con simular) solo muestra qué se borraría; borrar de verdad exige escribir el nombre exacto de la Solución.
+async fn desmontar(State(st): State<AppState>, se: Session, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Json<Value>> {
+    se.require_admin()?;
+    let usuario = se.require_user()?.to_string();
+    let nombre = fetch_text_opt(&st.pool, r#"SELECT nombre FROM "Solucion" WHERE id=$1"#, &[B::T(id.clone())]).await?.ok_or_else(|| ApiError::not_found("Esa Solución no existe"))?;
+    let real = b["simular"] == false;
+    if real && b["confirmar"].as_str().map(str::trim) != Some(nombre.trim()) {
+        return Err(ApiError::bad_request("Para borrar escribe el nombre exacto de la solución"));
+    }
+    let c = json!({ "simular": !real, "borrarRepo": b["borrarRepo"] == true });
+    let r = crate::routes::motor::llamar_t(&st, &format!("/api/proyectos/{id}/demo/desmontar"), c, 600).await;
+    if real {
+        match &r {
+            Ok(v) => registrar(&st, Some(&usuario), &id, "desmontar", true, &format!("{} elementos borrados", v["items"].as_array().map(|a| a.len()).unwrap_or(0))).await,
+            Err(e) => registrar(&st, Some(&usuario), &id, "desmontar", false, e).await,
+        }
+    }
+    Ok(Json(r.map_err(ApiError::bad_request)?))
 }
 
 async fn accion(State(st): State<AppState>, se: Session, Path((id, accion)): Path<(String, String)>, body: Option<Json<Value>>) -> ApiResult<Json<Value>> {
