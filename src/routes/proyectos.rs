@@ -1073,7 +1073,7 @@ fn anotar_enlace(lista: &mut Vec<Value>, nombre: &str, args: &str, res: &str) {
     if titulo.is_empty() || !ia::enlace_permitido(&url) {
         return;
     }
-    lista.retain(|d| d["clave"] != clave.as_str());
+    lista.retain(|d| d["clave"] != clave.as_str() && d["url"] != url.as_str());
     lista.push(json!({ "fase": "", "clave": clave, "titulo": titulo, "propuesta": false, "enlace": true, "url": url, "subtitulo": subtitulo }));
 }
 
