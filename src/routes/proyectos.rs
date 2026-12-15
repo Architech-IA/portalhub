@@ -1650,7 +1650,7 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
 
         let ctx = construir_contexto(&st, &solucion_id, Some(&s), &usuario_id, ultimo_usuario.map(|m| m.contenido.as_str())).await.map_err(|e| e.to_string())?.ok_or("El proyecto ya no existe.")?;
         let primer_mensaje = msgs.len() == 1;
-        let sin_repo = ctx.sol["repositorio"].as_str().map(|r| r.is_empty()).unwrap_or(true) && !en_preventa(&st, &s).await;
+        let sin_repo = ctx.sol["repositorio"].as_str().map(|r| r.is_empty()).unwrap_or(true) && (s["actividadClave"].as_str() == Some(ACTIVIDAD_CONSTRUIR) || !en_preventa(&st, &s).await);
         let rol_txt = texto_del_rol(&st, &s).await;
         let mut system = sistema_para(&st, s["tipo"].as_str().unwrap_or("LIBRE"), rol_txt.as_deref(), ctx.sol["nombre"].as_str().unwrap_or(""), &ctx.texto, sin_repo, primer_mensaje).await;
         system.push_str(&estilo::para_prompt(&st, &solucion_id).await);
