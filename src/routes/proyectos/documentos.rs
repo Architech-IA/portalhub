@@ -45,7 +45,18 @@ fn mismas_secciones(plantilla: &str, md: &str) -> bool {
     secciones(plantilla) == secciones(md)
 }
 
+/// Esqueleto del Diseño técnico para el Agente Documentador (los títulos y las tablas que el editor sabe leer de vuelta).
+const ESQUELETO_DISENO: &str = "## 1. Arquitectura general\n\n## 2. Modelo de datos (entidades clave)\n\n| Entidad | Atributos principales | Relaciones |\n|---|---|---|\n\n## 3. Stack tecnológico\n\n| Capa | Tecnología | Por qué |\n|---|---|---|\n\n## 4. Integraciones externas\n\n| Sistema | Propósito | Cómo se conecta | Si falla |\n|---|---|---|---|\n\n## 5. Decisiones técnicas clave\n\n| Decisión | Alternativas consideradas | Justificación |\n|---|---|---|\n\n## 6. Consideraciones de seguridad\n\n## 7. Escalabilidad y rendimiento\n";
+
 async fn requerido(st: &AppState, id: &str, fase: &str, clave: &str) -> Result<Value, ApiError> {
+    // El Diseño técnico no es un documento de fase: vive como datos estructurados en el hub, pero se edita con este mismo editor.
+    if clave == "diseno_tecnico" {
+        return Ok(json!({
+            "clave": "diseno_tecnico", "titulo": "Diseño técnico", "formato": "doc", "verifica": { "tipo": "documento_fase" },
+            "ayuda": "Cómo se construye lo que se va a construir: arquitectura general, modelo de datos (entidades con atributos y relaciones), stack, integraciones externas, decisiones técnicas, seguridad y escalabilidad. Solo lo que sustentan los documentos del proyecto hasta esta fase.",
+            "estructura": ESQUELETO_DISENO,
+        }));
+    }
     let plantilla = fetch_text_opt(&st.pool, r#"SELECT plantilla FROM "ProyectoFase" WHERE "solucionId" = $1"#, &[B::T(id.into())])
         .await?
         .ok_or_else(|| ApiError::bad_request("Este proyecto no tiene el motor de fases iniciado"))?;
@@ -389,6 +400,8 @@ pub(super) async fn dejar_propuesta(st: &AppState, id: &str, fase: &str, clave: 
 pub(super) async fn seccion_ia(State(st): State<AppState>, o: Opcional, Path((id, fase, clave)): Path<(String, String, String)>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
     let u = usuario(&o)?;
     let r = requerido(&st, &id, &fase, &clave).await?;
+    // El Diseño técnico se pide desde cualquier pantalla: el contexto se acota a la fase en curso del proyecto.
+    let fase = if clave == "diseno_tecnico" { fetch_text_opt(&st.pool, r#"SELECT "faseActual" FROM "ProyectoFase" WHERE "solucionId" = $1"#, &[B::T(id.clone())]).await?.unwrap_or(fase) } else { fase };
     let (titulo, ayuda) = (r["titulo"].as_str().unwrap_or("Documento").to_string(), guia_documento(&r));
     let mejorar = body["modo"].as_str() == Some("mejorar");
     let preguntar = body["modo"].as_str() == Some("preguntar");
