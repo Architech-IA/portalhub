@@ -28,6 +28,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/soluciones/{id}/prd-generate", post(prd_generar))
         .route("/api/soluciones/{id}/prd-seccion-chat", post(prd_seccion_chat))
         .route("/api/soluciones/{id}/arquitectura-generate", post(arquitectura_generar))
+        .route("/api/soluciones/{id}/diseno-generate", post(diseno_generar))
 }
 
 fn autenticado(o: &Opcional) -> Result<(), ApiError> {
@@ -748,6 +749,94 @@ const TIPOS_NODO: [&str; 8] = ["frontend", "backend", "database", "api", "ia", "
 const PASO_X: i64 = 180;
 const PASO_Y: i64 = 100;
 
+const SYSTEM_DISENO: &str = r#"Eres un arquitecto de software. Con el contexto del proyecto redactas UNA PARTE del documento de Diseño técnico, en español, concreto y breve, sin relleno. Usa solo lo que el contexto sustenta; lo que tengas que suponer, decláralo en "supuestos". Si el contexto trae un diagrama o un modelo de datos propuesto, sé coherente con ellos. Los valores de las listas son texto y los párrafos se separan con \n\n. Devuelve SOLO un objeto JSON (sin markdown ni texto alrededor) con exactamente las claves que se te piden."#;
+
+const DISENO_PARTES: [&str; 3] = [
+    r#"{ "arquitectura": "componentes principales, cómo se comunican y por qué; 2 a 4 párrafos", "seguridad": "1 a 3 párrafos", "escalabilidad": "1 o 2 párrafos" }"#,
+    r#"{ "stack": [ { "capa": "", "tecnologia": "", "justificacion": "" } ], "integraciones": [ { "sistema": "", "proposito": "", "detalle": "cómo se conecta", "siFalla": "" } ], "supuestos": [ "" ] }"#,
+    r#"{ "decisiones": [ { "decision": "", "alternativas": "", "justificacion": "" } ] }"#,
+];
+const DISENO_ENTIDADES: &str = r#"{ "entidades": [ { "nombre": "", "atributos": "", "relaciones": "" } ] }"#;
+
+/// Una parte del documento: cada una es una petición corta, para que ninguna agote el tiempo del proveedor.
+async fn diseno_parte(st: &AppState, id: &str, n: usize, forma: &str, contexto: &str, alcance: &str) -> Result<Value, ApiError> {
+    let usuario = format!("Contexto del proyecto:\n\n{contexto}\n\nRedacta esta parte del documento de diseño técnico, con esta forma exacta:\n{forma}{alcance}");
+    // El proveedor a veces responde «sobrecargado» (429/5xx) al instante: se reintenta antes de rendirse.
+    let mut intento = 0u64;
+    let salida = loop {
+        intento += 1;
+        match llm::call_open_code(st, SYSTEM_DISENO, &usuario, &format!("dis{n}-{id}"), 32000, 280).await {
+            Ok(x) => break x,
+            Err(e) => {
+                tracing::error!("[soluciones/diseno-generate] parte {n}, intento {intento}: {}", primeros(&e, 400));
+                let pasajero = e.starts_with("El modelo respondió 429") || e.starts_with("El modelo respondió 5");
+                if !pasajero || intento >= 4 {
+                    return Err(bad_gateway(if pasajero {
+                        "El proveedor de IA está sobrecargado ahora mismo. Vuelve a intentarlo en unos minutos."
+                    } else {
+                        "El proveedor de IA no respondió a tiempo. Vuelve a intentarlo en un momento."
+                    }));
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(15 * intento)).await;
+            }
+        }
+    };
+    let candidato = match (salida.find('{'), salida.rfind('}')) {
+        (Some(i), Some(f)) if f > i => &salida[i..=f],
+        _ => salida.as_str(),
+    };
+    serde_json::from_str(candidato).map_err(|e| {
+        tracing::error!("[soluciones/diseno-generate] parte {n}: {e}");
+        bad_gateway("El modelo devolvió un formato inválido. Intenta de nuevo.")
+    })
+}
+
+async fn diseno_generar(State(st): State<AppState>, o: Opcional, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    autenticado(&o)?;
+    let (mut contexto, mut fuentes, es_demo) = contexto_ia(&st, &id, true).await?;
+    if fuentes.len() <= 1 {
+        return Err(ApiError::new(axum::http::StatusCode::UNPROCESSABLE_ENTITY, "Hay muy poco contexto para generar el diseño técnico."));
+    }
+    // El modelo de datos que ya armó el asistente y sigue sin aceptar también cuenta.
+    let propuesto = fetch_json(
+        &st.pool,
+        r#"SELECT COALESCE((SELECT ops FROM "ArtefactoPropuesta" WHERE "solucionId" = $1 AND clave = 'disenoTecnico' AND estado = 'PENDIENTE'
+             AND ops::text LIKE '%entidades%' ORDER BY "createdAt" DESC LIMIT 1), '[]'::jsonb)"#,
+        &[B::T(id.clone())],
+    )
+    .await?;
+    // Las entidades ya propuestas se copian tal cual; si no hay, se piden aparte.
+    let entidades: Vec<Value> = propuesto.as_array().into_iter().flatten().filter(|o| o["ruta"] == "entidades" && o["valor"].is_object()).map(|o| o["valor"].clone()).collect();
+    if !entidades.is_empty() {
+        contexto.push_str(&format!("\n## Modelo de datos propuesto (pendiente de aceptar)\n{}", Value::Array(entidades.clone())));
+        fuentes.push("Modelo de datos propuesto".into());
+    }
+    let alcance = if es_demo {
+        "\n\nEl documento es SOLO el diseño de la demo que describen la spec y el contexto hasta esta fase, no el de la plataforma completa: no añadas nada que la demo no construya ni simule, y di qué se simula."
+    } else {
+        ""
+    };
+    let (a, b, c, e) = tokio::join!(
+        diseno_parte(&st, &id, 1, DISENO_PARTES[0], &contexto, alcance),
+        diseno_parte(&st, &id, 2, DISENO_PARTES[1], &contexto, alcance),
+        diseno_parte(&st, &id, 3, DISENO_PARTES[2], &contexto, alcance),
+        async {
+            if entidades.is_empty() {
+                diseno_parte(&st, &id, 4, DISENO_ENTIDADES, &contexto, alcance).await
+            } else {
+                Ok(json!({ "entidades": entidades.clone() }))
+            }
+        }
+    );
+    let mut data = Map::<String, Value>::new();
+    for parte in [a?, b?, c?, e?] {
+        if let Value::Object(o) = parte {
+            data.extend(o);
+        }
+    }
+    Ok(Json(json!({ "diseno": Value::Object(data), "fuentes": fuentes })))
+}
+
 const SYSTEM_ARQ: &str = r#"Eres un arquitecto de software experto en sistemas empresariales. Recibes TODO el contexto disponible de un proyecto (PRD, diseño técnico, plan de ejecución, notas comerciales, backlog, riesgos, etc.) y produces el diagrama de ARQUITECTURA DE COMPONENTES del sistema a construir.
 
 No es un flujograma de procesos: es un diagrama de componentes técnicos y sus conexiones, como los de AWS/Azure.
@@ -853,8 +942,8 @@ fn primeros(t: &str, n: usize) -> String {
     t.chars().take(n).collect()
 }
 
-async fn arquitectura_generar(State(st): State<AppState>, o: Opcional, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    autenticado(&o)?;
+/// Contexto del proyecto para la IA: (texto, fuentes, es_demo). `para_diseno` conserva el diagrama guardado también en la demo.
+async fn contexto_ia(st: &AppState, id: &str, para_diseno: bool) -> Result<(String, Vec<String>, bool), ApiError> {
     let Some(d) = fetch_json_opt(
         &st.pool,
         r#"SELECT to_jsonb(so) || jsonb_build_object(
@@ -865,7 +954,7 @@ async fn arquitectura_generar(State(st): State<AppState>, o: Opcional, Path(id):
              'epics', COALESCE((SELECT jsonb_agg(jsonb_build_object('name', e.name, 'description', e.description)) FROM "Epic" e WHERE e."solucionId" = so.id), '[]'::jsonb),
              'sprints', COALESCE((SELECT jsonb_agg(jsonb_build_object('name', s.name, 'goal', s.goal, 'status', s.status)) FROM "Sprint" s WHERE s."solucionId" = so.id), '[]'::jsonb))
            FROM "Solucion" so WHERE so.id = $1"#,
-        &[B::T(id.clone())],
+        &[B::T(id.to_string())],
     )
     .await?
     else {
@@ -1058,21 +1147,21 @@ async fn arquitectura_generar(State(st): State<AppState>, o: Opcional, Path(id):
         r#"SELECT COALESCE(jsonb_agg(jsonb_build_object('t', d.titulo, 'c', d.contenido) ORDER BY (d."entregableClave" <> 'spec_demo'), d."faseClave"), '[]'::jsonb)
            FROM "ProyectoDocumento" d JOIN "ProyectoFase" f ON f."solucionId" = d."solucionId" AND f."faseActual" = 'demo'
            WHERE d."solucionId" = $1 AND d."faseClave" IN ('identificacion', 'contacto', 'diagnostico', 'demo') AND btrim(d.contenido) <> ''"#,
-        &[B::T(id.clone())],
+        &[B::T(id.to_string())],
     )
     .await?;
     let docs_demo = docs_demo.as_array().cloned().unwrap_or_default();
     let es_demo = !docs_demo.is_empty();
     if es_demo {
         const HASTA_DEMO: [&str; 5] = ["Lead / cliente", "Notas de las fases del lead", "Archivos adjuntos del lead", "Interacciones con el cliente", "Reuniones relacionadas"];
-        let vale = |t: &str| t.starts_with("Solución") || HASTA_DEMO.iter().any(|v| t.starts_with(v));
+        let vale = |t: &str| t.starts_with("Solución") || (para_diseno && t.starts_with("Diagrama actual")) || HASTA_DEMO.iter().any(|v| t.starts_with(v));
         partes.retain(|p| p.strip_prefix("## ").is_some_and(vale));
         fuentes.retain(|t| vale(t));
         let notas = fetch_json(
             &st.pool,
             r#"SELECT COALESCE(jsonb_agg(jsonb_build_object('f', n.fase, 'c', n.contenido)), '[]'::jsonb) FROM "ProyectoNota" n
                WHERE n."solucionId" = $1 AND n.fase IN ('identificacion', 'contacto', 'diagnostico', 'demo')"#,
-            &[B::T(id.clone())],
+            &[B::T(id.to_string())],
         )
         .await?;
         let notas = notas.as_array().cloned().unwrap_or_default().iter().map(|n| format!("- {}: {}", n["f"].as_str().unwrap_or(""), limpiar_html(n["c"].as_str().unwrap_or("")))).collect::<Vec<_>>().join("\n");
@@ -1083,12 +1172,18 @@ async fn arquitectura_generar(State(st): State<AppState>, o: Opcional, Path(id):
             partes.push(format!("## {titulo}\n{}", d["c"].as_str().unwrap_or("")));
         }
     }
+    let contexto: String = partes.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n").chars().take(if es_demo { 600_000 } else { 32000 }).collect();
+    Ok((contexto, fuentes, es_demo))
+}
+
+async fn arquitectura_generar(State(st): State<AppState>, o: Opcional, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    autenticado(&o)?;
+    let (contexto, fuentes, es_demo) = contexto_ia(&st, &id, false).await?;
     let alcance = if es_demo {
         "\n\nEl diagrama es SOLO el de la demo que describen la spec y el contexto hasta esta fase, no el de la plataforma completa: no añadas componentes que la demo no construya ni simule. Detalla sus módulos (pantallas, lógica, datos) y marca como simulado, en el nombre, lo que se simula."
     } else {
         ""
     };
-    let contexto: String = partes.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n").chars().take(if es_demo { 600_000 } else { 32000 }).collect();
     if fuentes.len() <= 1 {
         return Err(ApiError::new(axum::http::StatusCode::UNPROCESSABLE_ENTITY, "Hay muy poco contexto para generar la arquitectura. Completa el PRD, el Diseño Técnico o las notas del lead primero."));
     }
