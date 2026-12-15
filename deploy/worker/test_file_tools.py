@@ -293,3 +293,23 @@ def test_consultar_plantilla(tmp_path, monkeypatch):
     assert ft.execute_tool('consultar_plantilla', {'nombre': 'kanban'}) == 'guia kanban'
     assert ft.execute_tool('consultar_plantilla', {'nombre': '../x'}).startswith('ERROR')
     assert ft.execute_tool('consultar_plantilla', {'nombre': 'nada'}).startswith('ERROR')
+
+
+def test_comandos_rust_y_python(monkeypatch):
+    import file_tools as ft
+    llamados = []
+    class R:
+        returncode = 0; stdout = 'ok'; stderr = ''
+    monkeypatch.setattr(ft, '_correr_en_sandbox', lambda c, timeout: (llamados.append((c, timeout)) or R()))
+    assert ft.run_command(['cargo', 'test']).startswith('[exit 0]')
+    assert llamados[-1][1] == ft.COMMAND_TIMEOUT_LARGO_S
+    assert ft.run_command(['python', '-m', 'pytest', '-q']).startswith('[exit 0]')
+    assert llamados[-1][1] == ft.COMMAND_TIMEOUT_S
+    assert ft.run_command(['python3', '-m', 'pip', 'install', 'requests']).startswith('[exit 0]')
+    n = len(llamados)
+    for malo in (['cargo', 'run'], ['cargo', 'install', 'x'], ['cargo', 'build', '--manifest-path', 'x/Cargo.toml'],
+                 ['cargo', 'build', '--config=a=b'], ['python', 'script.py'], ['python', '-c', 'print(1)'],
+                 ['python', '-m', 'http.server'], ['python', '-m', 'pip', 'uninstall', 'x'], ['rustc', 'a.rs'], ['pip', 'install', 'x']):
+        assert ft.run_command(malo).startswith('ERROR'), malo
+    assert len(llamados) == n
+    assert ft._write_denied('Cargo.toml') is None and ft._write_denied('Cargo.lock') is not None

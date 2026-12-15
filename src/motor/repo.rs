@@ -304,6 +304,14 @@ pub async fn crear_worktree_tarea(codigo: &str, base: &str, raiz: &Path) -> R<(S
         let _ = git(&["branch", "-D", &rama], raiz).await;
     }
     git(&["worktree", "add", "-b", &rama, &wt_s, base], raiz).await?;
+    // Lo que generan cargo/pip dentro del worktree tampoco es historial (el `git add -A` de la tarea lo ignoraria si no).
+    let excl = raiz.join(".git").join("info").join("exclude");
+    let actual = std::fs::read_to_string(&excl).unwrap_or_default();
+    let falta: Vec<&str> = ["/target/", "/.pydeps/", "__pycache__/", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/"].into_iter().filter(|l| !actual.lines().any(|x| x.trim() == *l)).collect();
+    if !falta.is_empty() {
+        let _ = std::fs::create_dir_all(raiz.join(".git").join("info"));
+        let _ = std::fs::write(&excl, format!("{}{}{}\n", actual, if actual.is_empty() || actual.ends_with('\n') { "" } else { "\n" }, falta.join("\n")));
+    }
     // node_modules no es parte del historial: se enlaza el real en lugar de instalar por tarea.
     let real = raiz.join("node_modules");
     let enlace = wt.join("node_modules");

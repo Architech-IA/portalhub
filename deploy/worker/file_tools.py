@@ -72,7 +72,7 @@ WRITE_ALLOWED_PREFIXES = [
     'tests/', 'test/', '__tests__/', 'docs/', 'public/', 'scripts/',
     'prisma/migrations/',
 ]
-WRITE_ALLOWED_FILES = {'README.md', 'Dockerfile', '.dockerignore'}
+WRITE_ALLOWED_FILES = {'README.md', 'Dockerfile', '.dockerignore', 'Cargo.toml', 'requirements.txt', 'pyproject.toml'}
 POLICY_FILE = '.masd-policy.json'
 
 # Nunca leer ni escribir, sin importar la politica del repo: secretos, historial, dependencias instaladas, CI
@@ -358,12 +358,20 @@ def move_file(rel_from: str, rel_to: str) -> str:
 ALLOWED_COMMANDS = {
     'npm': {'install', 'i', 'ci', 'init', 'run', 'run-script'},
     'npx': {'create-next-app', 'create-vite', 'create-react-app', 'tsc', 'prisma'},
+    # Rust: compilar, revisar y probar (nada que deje un proceso corriendo; "cargo run/install" no).
+    'cargo': {'build', 'check', 'test', 'clippy', 'fmt', 'init', 'new', 'add', 'fetch'},
+    # Python: solo como modulo de pruebas/instalacion — nunca "python script.py" ni "-c".
+    'python': {'-m'},
+    'python3': {'-m'},
 }
+ALLOWED_PYTHON_MODULES = {'pytest', 'pip', 'compileall', 'venv', 'unittest', 'mypy', 'ruff'}
+ALLOWED_PIP_SUBCOMMANDS = {'install', 'list', 'show', 'freeze'}
 # De prisma solo lo que no toca ninguna base de datos: validar/formatear el esquema y generar el cliente.
 # (migrate/db push/studio quedan fuera: las migraciones reales las aplica una persona, ver despliegue.rs).
 ALLOWED_PRISMA_SUBCOMMANDS = {'validate', 'format', 'generate'}
 BLOCKED_NPM_SCRIPTS = {'dev', 'start', 'serve', 'watch'}
 COMMAND_TIMEOUT_S = 300
+COMMAND_TIMEOUT_LARGO_S = 900  # compilar Rust desde cero tarda mas que un npm install
 MAX_COMMAND_OUTPUT = 6000
 
 
@@ -415,6 +423,13 @@ def run_command(comando) -> str:
     if bin_ == 'npx' and args[0] == 'prisma':
         if len(args) < 2 or args[1] not in ALLOWED_PRISMA_SUBCOMMANDS:
             return f'ERROR: de prisma solo se permite: {", ".join("npx prisma " + s for s in sorted(ALLOWED_PRISMA_SUBCOMMANDS))}.'
+    if bin_ in ('python', 'python3'):
+        if len(args) < 2 or args[1] not in ALLOWED_PYTHON_MODULES:
+            return f'ERROR: con python solo se permite -m {", ".join(sorted(ALLOWED_PYTHON_MODULES))} (ej. ["python","-m","pytest"]). No se ejecutan scripts sueltos ni -c.'
+        if args[1] == 'pip' and (len(args) < 3 or args[2] not in ALLOWED_PIP_SUBCOMMANDS):
+            return f'ERROR: de pip solo se permite: {", ".join(sorted(ALLOWED_PIP_SUBCOMMANDS))}.'
+    if bin_ == 'cargo' and any(a in ('--manifest-path', '--config', '-Z') or a.startswith(('--manifest-path=', '--config=')) for a in args):
+        return 'ERROR: cargo no admite --manifest-path ni --config aqui: trabaja sobre el Cargo.toml de la raiz del repositorio.'
     if bin_ == 'npm' and args[0] in ('run', 'run-script'):
         script = args[1] if len(args) > 1 else ''
         if script.lower() in BLOCKED_NPM_SCRIPTS:
@@ -426,9 +441,9 @@ def run_command(comando) -> str:
         if a.startswith('/') or '..' in a.replace('\\', '/').split('/'):
             return f'ERROR: argumento no permitido (ruta absoluta o ".."): {a}'
     try:
-        result = _correr_en_sandbox(comando, timeout=COMMAND_TIMEOUT_S)
+        result = _correr_en_sandbox(comando, timeout=COMMAND_TIMEOUT_LARGO_S if bin_ == 'cargo' else COMMAND_TIMEOUT_S)
     except subprocess.TimeoutExpired:
-        return f'ERROR: el comando tardo mas de {COMMAND_TIMEOUT_S}s y se corto.'
+        return f'ERROR: el comando tardo mas de {COMMAND_TIMEOUT_LARGO_S if bin_ == "cargo" else COMMAND_TIMEOUT_S}s y se corto.'
     except Exception as e:
         return f'ERROR ejecutando el comando: {e}'
     if result.returncode == 3 and 'fuera de' in (result.stderr or ''):
@@ -679,8 +694,10 @@ TOOL_SCHEMAS = [
                 'dependencias (npm install/ci), scaffolding inicial de un proyecto NUEVO (npx '
                 'create-next-app, create-vite, create-react-app — usalo si el repo esta vacio o '
                 'casi vacio), o correr un script de package.json que termine solo (build, test, '
-                'lint — NUNCA dev/start/serve, esos no terminan y colgarian la tarea). No es una '
-                'shell general: cualquier otro comando se rechaza.'
+                'lint — NUNCA dev/start/serve, esos no terminan y colgarian la tarea). Tambien Rust: '
+                'cargo build/check/test/clippy/fmt/init/new/add (Cargo.toml se puede editar), y Python solo '
+                'como modulo: python -m pytest | pip install <paquete> (queda en .pydeps) | compileall | mypy | ruff. '
+                'No es una shell general: cualquier otro comando se rechaza.'
             ),
             'parameters': {
                 'type': 'object',
