@@ -1294,6 +1294,11 @@ fn base_prompt(nombre: &str) -> String {
     )
 }
 
+/// Clave de la actividad de la fase Demo/MVP cuya sesión programa de verdad: recibe las herramientas de código como una sesión de Desarrollo.
+const ACTIVIDAD_CONSTRUIR: &str = "construir_demo";
+
+const INSTRUCCIONES_CONSTRUIR: &str = "\n\nACTIVIDAD «CONSTRUIR LA DEMO O EL MVP»: en esta sesión SÍ construyes la demo tú mismo, con código real; no te limites a planificar ni a proponer tareas. Orden de trabajo: (1) lee la spec de la demo, el diseño técnico, el estilo visual elegido y el backlog; si algo bloquea de verdad, di qué es y pregunta solo eso; (2) si el proyecto no tiene repositorio, propón el nombre y créalo con crear_repositorio cuando la persona lo confirme; (3) construye por partes pequeñas siguiendo las tareas del backlog (dev_tomar_tarea … dev_cerrar_tarea), con la pila que pide el PRD y el estilo visual elegido; (4) compila, prueba y verifica la interfaz después de cada parte; haz dev_commit al pasar; (5) cuando haya algo desplegable, recuerda a la persona que debe subir y fusionar tu rama con el botón «Desarrollo»; después, proponer_despliegue. Si la spec y el estilo visual se contradicen, no construyas esa parte: pregúntalo una vez.";
+
 fn por_tipo(tipo: &str) -> &'static str {
     match tipo {
         "PLANIFICACION" => "Tipo de sesión: PLANIFICACIÓN. Actúas como coordinador: ayudas a descomponer el trabajo en tareas concretas y verificables, con orden, dependencias y riesgos, sin repetir lo que ya existe en el backlog. Cuando el plan esté claro, sugiere a la persona pulsar «Convertir en tareas» para crearlas en el backlog.",
@@ -1489,10 +1494,14 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
         let puede_escribir = ia::puede_escribir(&st, &solucion_id, &usuario_id).await;
         let fase_sesion: Option<String> = s["faseClave"].as_str().map(String::from);
         system.push_str(&ia::instrucciones(puede_escribir));
-        let es_dev = s["tipo"] == "DESARROLLO";
+        let construye = s["actividadClave"] == ACTIVIDAD_CONSTRUIR;
+        let es_dev = s["tipo"] == "DESARROLLO" || construye;
         let dev_ok = es_dev && puede_escribir && ia::es_admin(&st, &usuario_id).await;
         if es_dev {
             system.push_str(&ia::instrucciones_dev(dev_ok));
+        }
+        if construye {
+            system.push_str(INSTRUCCIONES_CONSTRUIR);
         }
         let mut conversacion: Vec<Value> = en_ventana.iter().map(|m| json!({ "role": m.rol, "content": m.contenido })).collect();
         // Una sesión de desarrollo itera muchas veces (editar, probar, corregir): más rondas, más tiempo y respuestas más largas.
@@ -1909,9 +1918,14 @@ async fn sesion_crear(State(st): State<AppState>, o: Opcional, Path(id): Path<St
     if let (Some(k), Some(f)) = (s(&body, "actividad"), fase_de_actividad) {
         let existe = fetch_text_opt(&st.pool, r#"SELECT clave FROM "FaseActividad" WHERE "solucionId" = $1 AND fase = $2 AND clave = $3"#, &[B::T(id_proyecto.clone()), B::T(f.clone()), B::T(k.clone())]).await?.is_some();
         if existe {
-            if let Some(sid) = fila["id"].as_str() {
+            if let Some(sid) = fila["id"].as_str().map(String::from) {
+                let sid = sid.as_str();
                 exec(&st.pool, r#"UPDATE "ProyectoSesion" SET "actividadClave" = $2 WHERE id = $1"#, &[B::T(sid.into()), B::T(k.clone())]).await?;
                 fila["actividadClave"] = json!(k);
+                if k == ACTIVIDAD_CONSTRUIR {
+                    exec(&st.pool, r#"UPDATE "ProyectoSesion" SET tipo = 'DESARROLLO' WHERE id = $1"#, &[B::T(sid.into())]).await?;
+                    fila["tipo"] = json!("DESARROLLO");
+                }
             }
             super::fases::empezar_actividad_de_sesion(&st, &id_proyecto, &f, &k).await;
         }
@@ -2041,6 +2055,9 @@ async fn mensaje_enviar(State(st): State<AppState>, o: Opcional, Path((id, sid))
         let existe = fetch_text_opt(&st.pool, r#"SELECT clave FROM "FaseActividad" WHERE "solucionId" = $1 AND fase = $2 AND clave = $3"#, &[B::T(id.clone()), B::T(f.to_string()), B::T(k.clone())]).await?.is_some();
         if existe {
             exec(&st.pool, r#"UPDATE "ProyectoSesion" SET "actividadClave" = $2, "updatedAt" = NOW() WHERE id = $1"#, &[B::T(sid.clone()), B::T(k.clone())]).await?;
+            if k == ACTIVIDAD_CONSTRUIR {
+                exec(&st.pool, r#"UPDATE "ProyectoSesion" SET tipo = 'DESARROLLO' WHERE id = $1"#, &[B::T(sid.clone())]).await?;
+            }
             super::fases::empezar_actividad_de_sesion(&st, &id, f, &k).await;
         }
     }
