@@ -1,0 +1,23 @@
+{
+  "descripcion": "Asistente de varios pasos: indicador de progreso, un grupo corto de campos por paso, y botones Atrás/Siguiente.",
+  "cuandoUsar": "Captura larga que se entiende mejor por partes: cotizaciones, altas, solicitudes con muchos datos.",
+  "palabrasClave": [
+    "wizard",
+    "asistente",
+    "pasos",
+    "paso a paso",
+    "cotizador",
+    "cotización",
+    "cotizacion",
+    "multipaso",
+    "stepper"
+  ],
+  "roles": [
+    "Development",
+    "Design"
+  ],
+  "version": "1.0.0",
+  "dueno": "Equipo ArchiTechIA",
+  "licencia": "Propia",
+  "origen": "Plantilla propia de ArchiTechIA (Next.js + Tailwind)."
+}

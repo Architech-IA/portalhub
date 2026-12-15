@@ -1,0 +1,26 @@
+{
+  "descripcion": "Estructura general de la aplicación: menú lateral fijo, barra superior con búsqueda y perfil, y el contenido de la sección elegida.",
+  "cuandoUsar": "Al armar el esqueleto de una app con varias secciones (resumen, clientes, ajustes): se define una vez y todas las pantallas viven dentro.",
+  "palabrasClave": [
+    "menú lateral",
+    "menu lateral",
+    "sidebar",
+    "navegación",
+    "navegacion",
+    "layout",
+    "estructura",
+    "secciones",
+    "shell",
+    "barra lateral",
+    "menú",
+    "menu"
+  ],
+  "roles": [
+    "Development",
+    "Design"
+  ],
+  "version": "1.0.0",
+  "dueno": "Equipo ArchiTechIA",
+  "licencia": "Propia",
+  "origen": "Plantilla propia de ArchiTechIA (Next.js + Tailwind)."
+}

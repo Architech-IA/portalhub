@@ -1,0 +1,23 @@
+{
+  "descripcion": "Tablero de columnas por estado con tarjetas que se arrastran de una columna a otra.",
+  "cuandoUsar": "Procesos con etapas: embudo de ventas, seguimiento de solicitudes, tareas por estado.",
+  "palabrasClave": [
+    "kanban",
+    "tablero",
+    "embudo",
+    "etapas",
+    "columnas",
+    "arrastrar",
+    "pipeline",
+    "estados",
+    "seguimiento"
+  ],
+  "roles": [
+    "Development",
+    "Design"
+  ],
+  "version": "1.0.0",
+  "dueno": "Equipo ArchiTechIA",
+  "licencia": "Propia",
+  "origen": "Plantilla propia de ArchiTechIA (Next.js + Tailwind)."
+}
