@@ -317,6 +317,35 @@ fn posicion_libre(nodos: &[Value]) -> (i64, i64) {
     (16, max_y as i64 + 88)
 }
 
+/// Da posición a los componentes nuevos de una propuesta: en columnas según las flechas (quien llama a la izquierda).
+fn acomodar(ops: &mut Value) {
+    let Some(lista) = ops.as_array_mut() else { return };
+    let ids: Vec<String> = lista.iter().filter(|o| o["op"] == "agregar" && o["ruta"] == "nodes" && o["valor"]["x"].as_f64().is_none()).filter_map(|o| o["valor"]["id"].as_str().map(String::from)).collect();
+    let flechas: Vec<(String, String)> = lista.iter().filter(|o| o["ruta"] == "connections").filter_map(|o| Some((o["valor"]["from"].as_str()?.to_string(), o["valor"]["to"].as_str()?.to_string()))).collect();
+    let mut nivel: HashMap<&str, usize> = ids.iter().map(|i| (i.as_str(), 0)).collect();
+    for _ in 0..ids.len() {
+        for (a, b) in &flechas {
+            let Some(&na) = nivel.get(a.as_str()) else { continue };
+            if let Some(nb) = nivel.get_mut(b.as_str()) {
+                if *nb <= na && na + 1 < ids.len() {
+                    *nb = na + 1;
+                }
+            }
+        }
+    }
+    let mut filas: HashMap<usize, i64> = HashMap::new();
+    for o in lista.iter_mut() {
+        if o["op"] != "agregar" || o["ruta"] != "nodes" {
+            continue;
+        }
+        let Some(n) = o["valor"]["id"].as_str().and_then(|i| nivel.get(i).copied()) else { continue };
+        let fila = filas.entry(n).or_insert(0);
+        o["valor"]["x"] = json!(16 + n as i64 * 200);
+        o["valor"]["y"] = json!(16 + *fila * 96);
+        *fila += 1;
+    }
+}
+
 /// Aplica las operaciones de una propuesta al texto del artefacto. Pura: no toca la base de datos.
 /// Nombre con el que una persona reconoce un elemento; sirve para detectar repetidos.
 fn identidad(v: &Value) -> String {
@@ -690,6 +719,10 @@ const CAMPOS_PRD: [&str; 14] = ["resumenEjecutivo", "problema", "objetivoGeneral
 pub async fn crear_propuesta(st: &AppState, sol: &str, clave: &str, titulo: &str, detalle: Option<String>, ops: Value, creado_por: &str) -> Result<Value, ApiError> {
     clave_valida(clave)?;
     validar_forma(clave, &ops)?;
+    let mut ops = ops;
+    if clave == "arquitectura" {
+        acomodar(&mut ops);
+    }
     fetch_json_opt(
         &st.pool,
         r#"WITH ins AS (INSERT INTO "ArtefactoPropuesta" (id, "solucionId", clave, titulo, detalle, ops, origen, "tareaId", "creadoPor", "createdAt")
@@ -1014,5 +1047,20 @@ mod tests {
         assert!(r["decisiones"][0]["id"].is_string());
         assert!(aplicar_ops("disenoTecnico", "{}", &json!([{ "op": "agregar", "ruta": "estadoDocumento", "valor": {} }])).is_err());
         assert!(aplicar_ops("prd", "{}", &ops).is_err());
+    }
+}
+
+#[cfg(test)]
+mod acomodar_tests {
+    use super::*;
+
+    #[test]
+    fn las_flechas_reparten_en_columnas() {
+        let nodo = |i: &str| json!({ "op": "agregar", "ruta": "nodes", "valor": { "id": i, "label": i } });
+        let flecha = |a: &str, b: &str| json!({ "op": "agregar", "ruta": "connections", "valor": { "from": a, "to": b } });
+        let mut ops = json!([nodo("web"), nodo("api"), nodo("bd"), nodo("sim"), flecha("web", "api"), flecha("api", "bd"), flecha("api", "sim")]);
+        acomodar(&mut ops);
+        let xy = |i: usize| (ops[i]["valor"]["x"].as_i64().unwrap(), ops[i]["valor"]["y"].as_i64().unwrap());
+        assert_eq!([xy(0), xy(1), xy(2), xy(3)], [(16, 16), (216, 16), (416, 16), (416, 112)]);
     }
 }
