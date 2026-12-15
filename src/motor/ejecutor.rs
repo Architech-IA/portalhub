@@ -185,6 +185,14 @@ pub async fn construir_contexto(st: &AppState, tarea: &str) -> R<String> {
         }
     }
 
+    // Todo lo producido hasta la fase de demo: documentos de las fases 1 a 4, interacciones con el cliente, reuniones y archivos del lead.
+    if let Some(sid) = &sol_ctx {
+        if let Ok((ctx, _, true)) = crate::routes::soluciones_ia::contexto_ia(st, sid, false, true).await {
+            estable.push("\n=== CONTEXTO DE LAS FASES DE PREVENTA (documentos, interacciones y reuniones hasta la demo; es lo acordado con el cliente) ===".into());
+            estable.push(cortar(ctx.trim(), crate::routes::proyectos::TOPE_COMPLETO));
+        }
+    }
+
     if let Some(sid) = so(&t, "solId").or_else(|| so(&t, "solucionDirecta")) {
         let estilo = crate::routes::proyectos::estilo_para_prompt(st, &sid).await;
         if !estilo.is_empty() {

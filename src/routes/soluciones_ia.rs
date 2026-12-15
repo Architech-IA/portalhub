@@ -793,7 +793,7 @@ async fn diseno_parte(st: &AppState, id: &str, n: usize, forma: &str, contexto: 
 
 async fn diseno_generar(State(st): State<AppState>, o: Opcional, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     autenticado(&o)?;
-    let (mut contexto, mut fuentes, es_demo) = contexto_ia(&st, &id, true).await?;
+    let (mut contexto, mut fuentes, es_demo) = contexto_ia(&st, &id, true, false).await?;
     if fuentes.len() <= 1 {
         return Err(ApiError::new(axum::http::StatusCode::UNPROCESSABLE_ENTITY, "Hay muy poco contexto para generar el diseño técnico."));
     }
@@ -943,7 +943,7 @@ fn primeros(t: &str, n: usize) -> String {
 }
 
 /// Contexto del proyecto para la IA: (texto, fuentes, es_demo). `para_diseno` conserva el diagrama guardado también en la demo.
-async fn contexto_ia(st: &AppState, id: &str, para_diseno: bool) -> Result<(String, Vec<String>, bool), ApiError> {
+pub async fn contexto_ia(st: &AppState, id: &str, para_diseno: bool, hasta_demo: bool) -> Result<(String, Vec<String>, bool), ApiError> {
     let Some(d) = fetch_json_opt(
         &st.pool,
         r#"SELECT to_jsonb(so) || jsonb_build_object(
@@ -1144,9 +1144,14 @@ async fn contexto_ia(st: &AppState, id: &str, para_diseno: bool) -> Result<(Stri
     // Nada posterior (PRD, backlog, propuestas) ni el lienzo anterior, que describen la plataforma completa.
     let docs_demo = fetch_json(
         &st.pool,
-        r#"SELECT COALESCE(jsonb_agg(jsonb_build_object('t', d.titulo, 'c', d.contenido) ORDER BY (d."entregableClave" <> 'spec_demo'), d."faseClave"), '[]'::jsonb)
-           FROM "ProyectoDocumento" d JOIN "ProyectoFase" f ON f."solucionId" = d."solucionId" AND f."faseActual" = 'demo'
-           WHERE d."solucionId" = $1 AND d."faseClave" IN ('identificacion', 'contacto', 'diagnostico', 'demo') AND btrim(d.contenido) <> ''"#,
+        &format!(
+            r#"SELECT COALESCE(jsonb_agg(jsonb_build_object('t', d.titulo, 'c', d.contenido) ORDER BY (d."entregableClave" <> 'spec_demo'), d."faseClave"), '[]'::jsonb)
+           FROM "ProyectoDocumento" d JOIN "ProyectoFase" f ON f."solucionId" = d."solucionId"{}
+           WHERE d."solucionId" = $1 AND d."faseClave" IN ('identificacion', 'contacto', 'diagnostico', 'demo') AND btrim(d.contenido) <> ''{}"#,
+            // El Motor la pide en cualquier fase y sin la spec (ya la recibe aparte como fuente principal).
+            if hasta_demo { "" } else { r#" AND f."faseActual" = 'demo'"# },
+            if hasta_demo { r#" AND d."entregableClave" <> 'spec_demo'"# } else { "" }
+        ),
         &[B::T(id.to_string())],
     )
     .await?;
@@ -1178,7 +1183,7 @@ async fn contexto_ia(st: &AppState, id: &str, para_diseno: bool) -> Result<(Stri
 
 async fn arquitectura_generar(State(st): State<AppState>, o: Opcional, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     autenticado(&o)?;
-    let (contexto, fuentes, es_demo) = contexto_ia(&st, &id, false).await?;
+    let (contexto, fuentes, es_demo) = contexto_ia(&st, &id, false, false).await?;
     let alcance = if es_demo {
         "\n\nEl diagrama es SOLO el de la demo que describen la spec y el contexto hasta esta fase, no el de la plataforma completa: no añadas componentes que la demo no construya ni simule. Detalla sus módulos (pantallas, lógica, datos) y marca como simulado, en el nombre, lo que se simula."
     } else {
