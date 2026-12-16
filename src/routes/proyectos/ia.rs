@@ -993,6 +993,8 @@ pub(super) async fn decidir_accion(State(st): State<AppState>, o: Opcional, Path
                     let es_red = acc["tipo"] == "EJECUCION_RED";
                     let (st2, sol2, sid2, quien, carga) = (st.clone(), id.clone(), acc["sesionId"].as_str().unwrap_or("").to_string(), u.nombre.clone(), p.clone());
                     tokio::spawn(async move {
+                        // URL que quedó publicada (solo si el despliegue salió bien): va como tarjeta en el aviso.
+                        let mut publicada: Option<String> = None;
                         let texto = if es_red {
                             let cmd = carga["comando"].as_str().unwrap_or("").to_string();
                             match crate::routes::motor::llamar_t(&st2, "/api/dev/ejecutar", json!({ "solucionId": sol2, "sesionId": sid2, "comando": cmd, "timeout": carga["timeout"], "red_aprobada": true }), 1000).await {
@@ -1005,7 +1007,7 @@ pub(super) async fn decidir_accion(State(st): State<AppState>, o: Opcional, Path
                                 Err(e) => format!("⏪ La reversión confirmada por {quien} FALLÓ (la versión actual sigue en pie): {e}"),
                             }
                         } else if carga["entorno"] == "demo" {
-                            match crate::routes::motor::llamar_t(&st2, &format!("/api/proyectos/{sol2}/deploy/demo"), json!({}), 1500).await {
+                            match crate::routes::motor::llamar_t(&st2, &format!("/api/proyectos/{sol2}/deploy/demo"), json!({}), 1500).await.inspect(|v| publicada = v["url"].as_str().map(String::from)) {
                                 Ok(v) => format!(
                                     "🚀 **Demo publicada** (confirmado por {quien}): {}\n- {}\n- Solo entra el equipo con su cuenta del portal; el proyecto final no se tocó.",
                                     v["url"].as_str().unwrap_or("(sin URL)"),
@@ -1015,7 +1017,7 @@ pub(super) async fn decidir_accion(State(st): State<AppState>, o: Opcional, Path
                             }
                         } else if carga["entorno"] == "pruebas" {
                             let rama = carga["rama"].as_str().unwrap_or("main").to_string();
-                            match crate::routes::motor::llamar_t(&st2, &format!("/api/proyectos/{sol2}/deploy/pruebas"), json!({ "rama": rama, "base": carga["base"], "semilla": carga["semilla"] }), 1500).await {
+                            match crate::routes::motor::llamar_t(&st2, &format!("/api/proyectos/{sol2}/deploy/pruebas"), json!({ "rama": rama, "base": carga["base"], "semilla": carga["semilla"] }), 1500).await.inspect(|v| publicada = v["url"].as_str().map(String::from)) {
                                 Ok(v) => format!(
                                     "🧪 **Entorno de pruebas confirmado por {quien}:** {} (rama «{rama}»; vence en {} h; producción no se tocó)\n- {}",
                                     v["url"].as_str().unwrap_or("(sin URL)"),
@@ -1037,14 +1039,18 @@ pub(super) async fn decidir_accion(State(st): State<AppState>, o: Opcional, Path
                                 }
                             }
                             if seguir {
-                                match crate::routes::motor::llamar_t(&st2, &format!("/api/proyectos/{sol2}/deploy"), json!({}), 900).await {
+                                match crate::routes::motor::llamar_t(&st2, &format!("/api/proyectos/{sol2}/deploy"), json!({}), 900).await.inspect(|v| publicada = v["url"].as_str().map(String::from)) {
                                     Ok(v) => partes.push(format!("Desplegado: {}", v["url"].as_str().unwrap_or("(sin URL)"))),
                                     Err(e) => partes.push(format!("El despliegue FALLÓ (la versión anterior sigue en pie): {e}")),
                                 }
                             }
                             format!("🚀 **Despliegue confirmado por {quien}:**\n- {}", partes.join("\n- "))
                         };
-                        let _ = publicar_en_sesion(&st2, &sid2, &texto, json!({ "origen": "accion-ia" })).await;
+                        let mut meta = json!({ "origen": "accion-ia" });
+                        if let Some(t) = publicada.and_then(|u| super::tarjeta_despliegue(carga["entorno"].as_str().unwrap_or(""), &u)) {
+                            meta["documentos"] = json!([t]);
+                        }
+                        let _ = publicar_en_sesion(&st2, &sid2, &texto, meta).await;
                     });
                     format!("⏳ **{} confirmado por {}:** se está ejecutando; el resultado aparecerá aquí cuando termine.", if es_red { "Comando con internet" } else { "Despliegue" }, u.nombre)
                 }

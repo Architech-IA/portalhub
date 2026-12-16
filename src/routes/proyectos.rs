@@ -1079,6 +1079,19 @@ fn anotar_enlace(lista: &mut Vec<Value>, nombre: &str, args: &str, res: &str) {
     lista.push(json!({ "fase": "", "clave": clave, "titulo": titulo, "propuesta": false, "enlace": true, "url": url, "subtitulo": subtitulo }));
 }
 
+/// Tarjeta del aviso de despliegue ya terminado: la URL publicada también se abre desde una tarjeta, no solo como texto.
+pub(crate) fn tarjeta_despliegue(entorno: &str, url: &str) -> Option<Value> {
+    if !ia::enlace_permitido(url) {
+        return None;
+    }
+    let (clave, titulo, subtitulo) = match entorno {
+        "demo" => ("enlace:demo", "Demo publicada", "Solo entra el equipo con su cuenta del portal"),
+        "pruebas" => ("enlace:demo-pruebas", "Copia de pruebas publicada", "Se retira sola a las 72 h"),
+        _ => ("enlace:produccion", "Proyecto desplegado", "Producción"),
+    };
+    Some(json!({ "fase": "", "clave": clave, "titulo": titulo, "propuesta": false, "enlace": true, "url": url, "subtitulo": subtitulo }))
+}
+
 /// Tarjeta para abrir un artefacto (diagrama, diseño técnico, PRD…): «fase» vacía y «artefacto» la distinguen de un documento.
 fn anotar_artefacto(lista: &mut Vec<Value>, nombre: &str, args: &str) {
     let a = serde_json::from_str::<Value>(args).unwrap_or(Value::Null);
