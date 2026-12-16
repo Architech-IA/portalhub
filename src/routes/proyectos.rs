@@ -95,9 +95,11 @@ const MAX_RONDAS_HERRAMIENTAS: usize = 6;
 /// Rondas de herramientas por mensaje en una sesión de desarrollo.
 const RONDAS_DEV: usize = 200;
 /// Cuando la entrada de una llamada pasa de esto (tokens), una sesión de desarrollo resume lo hecho en la respuesta en curso.
-const COMPACTAR_DEV_TOKENS: i64 = 100_000;
+const COMPACTAR_DEV_TOKENS: i64 = 160_000;
+/// Rondas mínimas entre dos resúmenes: resumir muy seguido borra lo recién leído y la IA entra en un bucle de relecturas.
+const RONDAS_ENTRE_RESUMENES: usize = 25;
 /// Mensajes recientes que se conservan íntegros al resumir.
-const CONSERVAR_AL_COMPACTAR: usize = 14;
+const CONSERVAR_AL_COMPACTAR: usize = 40;
 const SYS_COMPACTAR: &str = "Eres el archivista de una sesión de programación. Resume en español, de forma que otro ingeniero pueda continuar sin releer nada, TODO lo que se hizo en esta respuesta hasta ahora: archivos creados o modificados (rutas exactas), decisiones y por qué, comandos ejecutados y su resultado real (pasó o falló, con el error clave), qué sigue sin resolver y el siguiente paso previsto. Conserva rutas, nombres de funciones, códigos de tarea y mensajes de error tal cual. No inventes nada que no esté en el material. Máximo 600 palabras.";
 
 /// Dónde empieza la parte reciente que se conserva: el primer mensaje que no sea resultado de herramienta a partir de `len - conservar`
@@ -150,7 +152,7 @@ async fn compactar_conversacion(st: &AppState, conv: &mut Vec<Value>, desde: usi
 }
 
 /// Si los resultados de herramientas acumulados pasan de este tamaño (en caracteres), los más antiguos se recortan.
-const TOPE_RESULTADOS_CHARS: usize = 320_000;
+const TOPE_RESULTADOS_CHARS: usize = 420_000;
 
 /// Recorta los resultados de herramientas más antiguos (deja intactos los últimos `conservar`) hasta que el total entre en el tope.
 /// Así una sesión larga no revienta el contexto del modelo; lo importante ya quedó en los archivos y en lo que la IA fue anotando.
@@ -1697,6 +1699,7 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
             }))
         };
         let mut ultimo_prompt: i64 = 0;
+        let mut ultimo_resumen: usize = 0;
         let max_tokens: u32 = std::env::var("PROYECTOS_MAX_TOKENS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(16_000);
         let max_tokens = if es_dev || fase_sesion.is_some() { max_tokens.max(16_000) } else { max_tokens };
         let sid = format!("proyecto-{sesion_id}");
@@ -1712,18 +1715,19 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
                 tope = true;
                 conversacion.push(json!({ "role": "user", "content": "Se alcanzó el presupuesto de tokens de esta sesión. No uses más herramientas: responde ahora con lo que tienes y di qué quedó sin hacer." }));
             }
-            if es_dev && ultimo_prompt > COMPACTAR_DEV_TOKENS {
+            if es_dev && ultimo_prompt > COMPACTAR_DEV_TOKENS && (ultimo_resumen == 0 || ronda >= ultimo_resumen + RONDAS_ENTRE_RESUMENES) {
                 match compactar_conversacion(&st, &mut conversacion, desde_respuesta, &sid).await {
                     Ok(n) if n > 0 => {
                         tracing::info!("sesión {sid}: historial resumido ({n} mensajes) al llegar a {ultimo_prompt} tokens de entrada");
                         ultimo_prompt = 0;
+                        ultimo_resumen = ronda;
                     }
                     Ok(_) => {}
                     Err(e) => tracing::warn!("sesión {sid}: no se pudo resumir el historial: {e}"),
                 }
             }
             if es_dev && ronda > 8 {
-                podar_resultados(&mut conversacion, 8);
+                podar_resultados(&mut conversacion, 30);
             }
             let sin_herr = ronda >= max_rondas || restante < 60_000 || reintento_length || tope;
             if !es_dev && fase_sesion.is_some() && puede_escribir && ronda > 0 && ronda + 2 == max_rondas {
