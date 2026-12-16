@@ -1050,7 +1050,13 @@ async fn flujo(st: &AppState, sol: &str, sid: &str, b: &Value) -> R<Value> {
     let mut cookies = String::new();
     let base = match objetivo {
         "demo" => {
-            let f = fetch_json_opt(&st.pool, r#"SELECT jsonb_build_object('puerto', "deployPort", 'estado', "deployStatus") FROM "Solucion" WHERE id = $1"#, &[B::T(sol.into())]).await.map_err(|e| e.to_string())?;
+            // En la sesión que construye la demo, «demo» es la demo separada; en las demás, el despliegue del proyecto.
+            let consulta = if es_demo(st, sid).await {
+                r#"SELECT jsonb_build_object('puerto', "demoPort", 'estado', "demoStatus") FROM "Solucion" WHERE id = $1"#
+            } else {
+                r#"SELECT jsonb_build_object('puerto', "deployPort", 'estado', "deployStatus") FROM "Solucion" WHERE id = $1"#
+            };
+            let f = fetch_json_opt(&st.pool, consulta, &[B::T(sol.into())]).await.map_err(|e| e.to_string())?;
             let f = f.ok_or("No encontré la Solución.")?;
             match (f["puerto"].as_i64(), f["estado"].as_str()) {
                 (Some(p), Some("LIVE")) => format!("http://127.0.0.1:{p}"),
