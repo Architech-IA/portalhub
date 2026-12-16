@@ -195,7 +195,7 @@ fn env_si_existe(proyecto: &str) -> Option<String> {
 
 // ── Despliegue ───────────────────────────────────────────────────────────────────────────────
 async fn puerto_libre(st: &AppState) -> R<i64> {
-    let usados = crate::util::fetch_json(&st.pool, r#"SELECT COALESCE(jsonb_agg("deployPort"), '[]'::jsonb) FROM "Solucion" WHERE "deployPort" IS NOT NULL"#, &[]).await.map_err(|e| e.to_string())?;
+    let usados = crate::util::fetch_json(&st.pool, r#"SELECT COALESCE(jsonb_agg(p), '[]'::jsonb) FROM (SELECT "deployPort" AS p FROM "Solucion" WHERE "deployPort" IS NOT NULL UNION ALL SELECT "demoPort" FROM "Solucion" WHERE "demoPort" IS NOT NULL) x"#, &[]).await.map_err(|e| e.to_string())?;
     let ocupados: Vec<i64> = usados.as_array().cloned().unwrap_or_default().iter().filter_map(|v| v.as_i64()).collect();
     (PUERTO_INI..=PUERTO_FIN).find(|p| !ocupados.contains(p)).ok_or_else(|| "No hay puertos libres en el rango de despliegues (4100-4199).".to_string())
 }
@@ -470,7 +470,7 @@ async fn quitar_base(slug: &str) {
 }
 
 /// Un Postgres desechable por entorno de pruebas (red propia, sin puerto publicado). Devuelve la URL y si es nueva.
-async fn crear_base_pruebas(slug: &str, reutilizar: bool) -> R<(String, bool)> {
+async fn crear_base_pruebas(slug: &str, reutilizar: bool, reinicio: &str) -> R<(String, bool)> {
     let (red, cont) = (format!("demo-net-{slug}"), format!("demo-db-{slug}"));
     let archivo = archivo_pruebas(slug, "env");
     if reutilizar {
@@ -488,7 +488,7 @@ async fn crear_base_pruebas(slug: &str, reutilizar: bool) -> R<(String, bool)> {
     sh(
         "docker",
         &[
-            "run", "-d", "--name", &cont, "--network", &red, "--label", &etiqueta, "--label", "demo-rol=db", "--memory=512m", "--restart", "no", "-e", &format!("POSTGRES_PASSWORD={clave}"), "-e", &format!("POSTGRES_DB={db}"), "-e",
+            "run", "-d", "--name", &cont, "--network", &red, "--label", &etiqueta, "--label", "demo-rol=db", "--memory=512m", "--restart", reinicio, "-e", &format!("POSTGRES_PASSWORD={clave}"), "-e", &format!("POSTGRES_DB={db}"), "-e",
             "POSTGRES_USER=app", "-v", &format!("{cont}:/var/lib/postgresql/data"), "postgres:16-alpine",
         ],
         None,
@@ -596,7 +596,7 @@ pub async fn desplegar_pruebas_en(st: &AppState, solucion_id: &str, rama: &str, 
         sh("docker", &["build", "-f", &dockerfile_de(&dir).to_string_lossy(), "-t", &imagen, &dir.to_string_lossy()], None, 600).await?;
         let vars = super::dev::archivo_variables(solucion_id);
         let red = format!("demo-net-{slug}");
-        let (url_db, nueva) = crear_base_pruebas(&slug, base == "conservar").await?;
+        let (url_db, nueva) = crear_base_pruebas(&slug, base == "conservar", "no").await?;
         base_nueva.store(nueva, std::sync::atomic::Ordering::SeqCst);
         let mut notas: Vec<String> = vec![format!("Base de datos: {}.", if nueva { "nueva y vacía" } else { "la del entorno de pruebas anterior (conservada)" })];
         notas.push(preparar_esquema(&dir, &imagen, &red, &url_db, vars.as_deref()).await);
@@ -745,6 +745,9 @@ pub async fn desmontar(st: &AppState, solucion_id: &str, borrar_repo: bool, simu
         if super::repo::dir_repo_externo(r).exists() { anota("copia local del repositorio", format!("/root/repos/{r}")) }
         if borrar_repo { anota("repositorio en GitHub", r.clone()) }
     }
+    let sd = slug_demo(&nombre);
+    let hay_demo = sol["demoContainerName"].as_str().map(|c| !c.is_empty()).unwrap_or(false) || Path::new(&ruta_nginx(&sd)).exists();
+    if hay_demo { anota("demo separada (app, base de datos y URL)", sd.clone()) }
     if simular {
         return Ok(json!({ "simulado": true, "items": items, "avisos": avisos, "nombre": nombre }));
     }
@@ -757,6 +760,11 @@ pub async fn desmontar(st: &AppState, solucion_id: &str, borrar_repo: bool, simu
     let _ = std::fs::remove_file(ruta_nginx(&slug));
     let _ = std::fs::remove_file(ruta_env(&nombre));
     retirar_slug(&pr).await;
+    if hay_demo {
+        retirar_slug(&sd).await;
+        let _ = sh("docker", &["rmi", "-f", &format!("demo-image-{sd}")], None, 120).await;
+        let _ = std::fs::remove_file(archivo_env_demo(&sd));
+    }
     match sh("nginx", &["-t"], None, 60).await {
         Ok(_) => { let _ = sh("systemctl", &["reload", "nginx"], None, 60).await; }
         Err(e) => avisos.push(format!("Nginx no recargó ({}); revisa su configuración.", e.chars().take(120).collect::<String>())),
@@ -772,7 +780,7 @@ pub async fn desmontar(st: &AppState, solucion_id: &str, borrar_repo: bool, simu
             if let Err(e) = super::repo::borrar_repo_github(st, r).await { avisos.push(e); quitar_repo = false }
         }
     }
-    exec(&st.pool, &format!(r#"UPDATE "Solucion" SET "deployUrl"=NULL, "deployPort"=NULL, "deployContainerName"=NULL, "deployStatus"=NULL, "deployedAt"=NULL, "dbContainerName"=NULL, "dbNetworkName"=NULL, "dbVolumeName"=NULL, "dbStatus"=NULL, "dbProvisionedAt"=NULL, "infraFijada"=false{}, "updatedAt"=NOW() WHERE id=$1"#, if quitar_repo && borrar_repo { r#", repositorio=NULL"# } else { "" }), &[B::T(solucion_id.into())]).await.map_err(|e| e.to_string())?;
+    exec(&st.pool, &format!(r#"UPDATE "Solucion" SET "deployUrl"=NULL, "deployPort"=NULL, "deployContainerName"=NULL, "deployStatus"=NULL, "deployedAt"=NULL, "dbContainerName"=NULL, "dbNetworkName"=NULL, "dbVolumeName"=NULL, "dbStatus"=NULL, "dbProvisionedAt"=NULL, "demoUrl"=NULL, "demoPort"=NULL, "demoContainerName"=NULL, "demoStatus"=NULL, "demoDeployedAt"=NULL, "infraFijada"=false{}, "updatedAt"=NOW() WHERE id=$1"#, if quitar_repo && borrar_repo { r#", repositorio=NULL"# } else { "" }), &[B::T(solucion_id.into())]).await.map_err(|e| e.to_string())?;
     Ok(json!({ "simulado": false, "items": items, "avisos": avisos, "nombre": nombre }))
 }
 
@@ -808,6 +816,110 @@ pub async fn desplegar(st: &AppState, solucion_id: &str) -> R<Value> {
     if r.is_err() {
         // Si ya había un despliegue previo sano, el estado real sigue siendo LIVE.
         let _ = exec(&st.pool, r#"UPDATE "Solucion" SET "deployStatus"=$1, "updatedAt"=NOW() WHERE id=$2"#, &[B::T(if viejo.is_some() { "LIVE" } else { "FAILED" }.into()), B::T(solucion_id.into())]).await;
+    }
+    r
+}
+
+// ── Despliegue de la DEMO (separado del proyecto final) ──────────────────────────────────────
+/// Nombre propio de la demo: contenedor, base de datos, Nginx y URL aparte del proyecto final.
+pub fn slug_demo(nombre: &str) -> String {
+    format!("{}-demo", slug_deploy(nombre))
+}
+
+fn archivo_env_demo(slug: &str) -> PathBuf {
+    Path::new(DEPLOYS).join("demo").join(format!("{slug}.env"))
+}
+
+/// Variables fijas de la demo: el secreto de sesión se crea una vez y se conserva entre despliegues.
+fn env_demo(slug: &str) -> R<PathBuf> {
+    let p = archivo_env_demo(slug);
+    if !p.exists() {
+        guardar_privado(&p, &format!("SESSION_SECRET={}\nCOOKIE_SECURE=1\n", clave_aleatoria()))?;
+    }
+    Ok(p)
+}
+
+/// Publica la demo desde main de su repositorio propio. No toca repositorio, URL, contenedor ni base de datos del proyecto final,
+/// ni recibe sus variables de producción. La base de la demo se conserva entre despliegues.
+pub async fn desplegar_demo(st: &AppState, solucion_id: &str) -> R<Value> {
+    let sol = sol_campos(st, solucion_id).await?;
+    let nombre = sol["nombre"].as_str().unwrap_or("").to_string();
+    if sol["repositorioDemo"].as_str().map(|r| r.trim().is_empty()).unwrap_or(true) {
+        return Err("La demo todavía no tiene su repositorio propio.".into());
+    }
+    let viejo = sol["demoContainerName"].as_str().filter(|x| !x.is_empty()).map(String::from);
+    let repo = super::repo::resolver_repo_de(st, Some(solucion_id), true).await?;
+    super::repo::git_con_credenciales(st, &["fetch", "origin", "main"], &repo).await?;
+    let n = sh("git", &["rev-list", "--count", "origin/main"], Some(&repo), 60).await?;
+    if n.trim().parse::<u64>().unwrap_or(0) <= 1 {
+        return Err("La rama main de la demo solo tiene el commit inicial: primero hay que subir y fusionar el trabajo (botón «Desarrollo»).".into());
+    }
+    exec(&st.pool, r#"UPDATE "Solucion" SET "demoStatus"='DEPLOYING', "updatedAt"=NOW() WHERE id=$1"#, &[B::T(solucion_id.into())]).await.map_err(|e| e.to_string())?;
+    let r: R<Value> = async {
+        sh("git", &["checkout", "main"], Some(&repo), 300).await?;
+        sh("git", &["reset", "--hard", "origin/main"], Some(&repo), 300).await?;
+        asegurar_dockerfile()?;
+        asegurar_carpeta_prisma(&repo);
+        let slug = slug_demo(&nombre);
+        let imagen = format!("demo-image-{slug}");
+        sh("docker", &["build", "-f", &dockerfile_de(&repo).to_string_lossy(), "-t", &imagen, &repo.to_string_lossy()], None, 600).await?;
+        let (url_db, nueva) = crear_base_pruebas(&slug, true, "unless-stopped").await?;
+        let red = format!("demo-net-{slug}");
+        let vars = super::dev::archivo_variables(solucion_id);
+        let mut notas = vec![format!("Base de datos de la demo: {}.", if nueva { "nueva" } else { "la de siempre (se conservan los datos)" })];
+        if repo.join("prisma").join("schema.prisma").exists() {
+            notas.push(preparar_esquema(&repo, &imagen, &red, &url_db, vars.as_deref()).await);
+        }
+        let puerto = puerto_libre(st).await?;
+        let nuevo = format!("demo-{slug}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
+        let etiqueta = format!("demo-pruebas={slug}");
+        let publicar = format!("127.0.0.1:{puerto}:3000");
+        let fijas = env_demo(&slug)?.to_string_lossy().to_string();
+        let mut a: Vec<String> = ["run", "-d", "--name", &nuevo, "--label", &etiqueta, "--label", "demo-rol=app", "-p", &publicar, "--network", &red, "--memory=512m", "--memory-swap=512m", "--restart", "unless-stopped"].iter().map(|s| s.to_string()).collect();
+        if let Some(f) = &vars {
+            a.extend(["--env-file".to_string(), f.clone()]);
+        }
+        // Las fijas y DATABASE_URL van después: mandan sobre cualquier variable de prueba con el mismo nombre.
+        a.extend(["--env-file".to_string(), fijas, "-e".to_string(), format!("DATABASE_URL={url_db}"), imagen.clone()]);
+        let args: Vec<&str> = a.iter().map(String::as_str).collect();
+        sh("docker", &args, None, 300).await?;
+        if let Err(e) = esperar_contenedor(&nuevo, puerto, 20).await {
+            let _ = sh("docker", &["rm", "-f", &nuevo], None, 60).await;
+            return Err(e);
+        }
+        let ruta = ruta_nginx(&slug);
+        let anterior = std::fs::read_to_string(&ruta).ok();
+        let nginx: R<()> = async {
+            std::fs::write(&ruta, nginx_https(&slug, puerto)).map_err(|e| e.to_string())?;
+            sh("nginx", &["-t"], None, 60).await?;
+            sh("systemctl", &["reload", "nginx"], None, 60).await?;
+            Ok(())
+        }
+        .await;
+        if let Err(e) = nginx {
+            let _ = sh("docker", &["rm", "-f", &nuevo], None, 60).await;
+            match &anterior {
+                Some(t) => { let _ = std::fs::write(&ruta, t); }
+                None => { let _ = std::fs::remove_file(&ruta); }
+            }
+            return Err(e);
+        }
+        if let Some(v) = &viejo {
+            let _ = sh("docker", &["rm", "-f", v], None, 60).await;
+        }
+        let url = format!("https://{slug}.{DOMINIO}");
+        exec(
+            &st.pool,
+            r#"UPDATE "Solucion" SET "demoUrl"=$1, "demoPort"=$2::int, "demoContainerName"=$3, "demoStatus"='LIVE', "demoDeployedAt"=NOW(), "updatedAt"=NOW() WHERE id=$4"#,
+            &[B::T(url.clone()), B::I(puerto), B::T(nuevo.clone()), B::T(solucion_id.into())],
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        Ok(json!({ "url": url, "puerto": puerto, "contenedor": nuevo, "slug": slug, "notas": notas }))
+    }
+    .await;
+    if r.is_err() {
+        let _ = exec(&st.pool, r#"UPDATE "Solucion" SET "demoStatus"=$1, "updatedAt"=NOW() WHERE id=$2"#, &[B::T(if viejo.is_some() { "LIVE" } else { "FAILED" }.into()), B::T(solucion_id.into())]).await;
     }
     r
 }

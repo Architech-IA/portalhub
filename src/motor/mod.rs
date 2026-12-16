@@ -56,6 +56,7 @@ pub fn router(st: AppState) -> Router<AppState> {
         .route("/api/proyectos/{id}/deploy", post(proyecto_deploy))
         .route("/api/proyectos/{id}/deploy/revertir", post(proyecto_deploy_revertir))
         .route("/api/proyectos/{id}/deploy/pruebas", post(proyecto_deploy_pruebas))
+        .route("/api/proyectos/{id}/deploy/demo", post(proyecto_deploy_demo))
         .route("/api/proyectos/{id}/db", post(proyecto_db))
         .route("/api/executor/herramienta", post(herramienta_agente))
         .route("/api/proyectos/{id}/demo/desmontar", post(proyecto_desmontar))
@@ -484,6 +485,13 @@ async fn proyecto_deploy(State(st): State<AppState>, Path(id): Path<String>) -> 
 
 async fn proyecto_deploy_revertir(State(st): State<AppState>, Path(id): Path<String>) -> Response {
     match despliegue::revertir(&st, &id).await {
+        Ok(r) => Json(r).into_response(),
+        Err(e) => json_err(StatusCode::BAD_REQUEST, corto500(e)),
+    }
+}
+
+async fn proyecto_deploy_demo(State(st): State<AppState>, Path(id): Path<String>) -> Response {
+    match despliegue::desplegar_demo(&st, &id).await {
         Ok(r) => Json(r).into_response(),
         Err(e) => json_err(StatusCode::BAD_REQUEST, corto500(e)),
     }
