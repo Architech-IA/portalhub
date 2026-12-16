@@ -37,8 +37,12 @@ pub(super) async fn para_prompt(st: &AppState, id: &str) -> String {
     let f = fetch_json_opt(&st.pool, r#"SELECT jsonb_build_object('s', seleccion, 'c', codigo) FROM "ProyectoEstilo" WHERE "solucionId" = $1"#, &[B::T(id.into())]).await;
     let Ok(Some(f)) = f else { return String::new() };
     let t = |k: &str| f["s"][k].as_str().unwrap_or("").to_string();
+    let layout = match (f["s"]["layout"]["n"].as_str(), f["s"]["layout"]["d"].as_str()) {
+        (Some(n), Some(d)) => format!("\nDistribución de pantalla (layout) elegida: {n}. {d} Todas las pantallas de la aplicación usan esta distribución."),
+        _ => String::new(),
+    };
     format!(
-        "\n\nESTILO VISUAL ELEGIDO PARA LA DEMO (lo decidió una persona en «Estilo visual»): fondo {}, paleta {}, tipografía {}, movimiento {}. Toda interfaz o maqueta que construyas o especifiques debe usar este código tal cual, sin inventar otro estilo:\n```css\n{}\n```",
+        "\n\nESTILO VISUAL ELEGIDO PARA LA DEMO (lo decidió una persona en «Estilo visual»): fondo {}, paleta {}, tipografía {}, movimiento {}. Toda interfaz o maqueta que construyas o especifiques debe usar este código tal cual, sin inventar otro estilo:\n```css\n{}\n```{layout}",
         t("fondo"), f["s"]["paleta"]["n"].as_str().unwrap_or(""), t("tipografia"), t("movimiento"), f["c"].as_str().unwrap_or("")
     )
 }
