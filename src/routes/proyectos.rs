@@ -1707,6 +1707,7 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
         let mut documentos: Vec<Value> = vec![];
         let mut uso = llm::Uso::default();
         let (mut salida, mut cortada, mut reintento_length) = (String::new(), false, false);
+        let mut cortes_dev = 0u8;
         let mut ronda = 0usize;
         let mut tope = false;
         loop {
@@ -1753,7 +1754,7 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
                 Some(Value::Array(t))
             };
             let timeout = (restante.clamp(20_000, 150_000) / 1000) as u64;
-            let r = llm::call_open_code_chat(&st, &system, &conversacion, &sid, if reintento_length { (max_tokens * 2).min(32_000) } else { max_tokens }, timeout, tools.as_ref()).await?;
+            let r = llm::call_open_code_chat(&st, &system, &conversacion, &sid, if reintento_length || es_dev { (max_tokens * 2).min(32_000) } else { max_tokens }, timeout, tools.as_ref()).await?;
             if let Some(u) = &r.usage {
                 uso.prompt += u.prompt;
                 ultimo_prompt = u.prompt;
@@ -1778,6 +1779,13 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
             }
             salida = r.content;
             if r.finish.as_deref() == Some("length") {
+                // Programando, un corte suele ser un archivo demasiado grande: quitarle las herramientas dejaba el turno sin escribir nada.
+                if es_dev && !sin_herr && cortes_dev < 6 {
+                    cortes_dev += 1;
+                    conversacion.push(json!({ "role": "user", "content": "Tu salida se cortó por límite de longitud y lo último NO se aplicó. Sigue trabajando con las herramientas: escribe un archivo por llamada y, si es grande, divídelo en componentes o módulos más pequeños." }));
+                    ronda += 1;
+                    continue;
+                }
                 if !reintento_length {
                     reintento_length = true;
                     conversacion.push(json!({ "role": "user", "content": "Tu respuesta anterior se cortó por límite de longitud. Responde de nuevo de forma directa y más breve, sin herramientas." }));
