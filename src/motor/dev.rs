@@ -1626,6 +1626,43 @@ async fn descartar(raiz: &Path, ws: &Path, rama: &str) -> R<Value> {
     Ok(json!({ "ok": true }))
 }
 
+/// Solo demo/MVP: lleva los commits de la sesión a main del repositorio de la demo, sin pull request a mano.
+/// Nunca toca el repositorio del proyecto final.
+async fn publicar_demo(st: &AppState, sol: &str, sid: &str) -> R<Value> {
+    if !es_demo(st, sid).await {
+        return Err("Solo las sesiones que construyen la demo pueden fusionar en main.".into());
+    }
+    validar_repo(st, sol, true).await?;
+    let mismo = fetch_json_opt(&st.pool, r#"SELECT jsonb_build_object('m', lower(trim(trailing '/' from coalesce(repositorio,''))) = lower(trim(trailing '/' from coalesce("repositorioDemo",'')))) FROM "Solucion" WHERE id = $1"#, &[B::T(sol.into())]).await.map_err(|e| e.to_string())?;
+    if mismo.map(|m| m["m"] == true).unwrap_or(true) {
+        return Err("El repositorio de la demo es el mismo del proyecto final: ahí la fusión la hace una persona.".into());
+    }
+    let ws = ruta_ws(sid);
+    if !ws.join(".git").exists() {
+        return Ok(json!({ "commits": 0 }));
+    }
+    if !git(&["status", "--porcelain"], &ws).await?.trim().is_empty() {
+        return Err("Hay cambios sin commit en la sesión: haz dev_commit antes de publicar.".into());
+    }
+    git_con_credenciales(st, &["fetch", "origin", "main"], &ws).await?;
+    let n = git(&["rev-list", "--count", "origin/main..HEAD"], &ws).await?.trim().parse::<u64>().unwrap_or(0);
+    if n == 0 || git(&["diff", "--quiet", "origin/main", "HEAD"], &ws).await.is_ok() {
+        return Ok(json!({ "commits": 0 }));
+    }
+    if git(&["merge-base", "--is-ancestor", "origin/main", "HEAD"], &ws).await.is_err() {
+        let mut a: Vec<&str> = IDENTIDAD.to_vec();
+        a.extend_from_slice(&["merge", "--no-edit", "origin/main"]);
+        if let Err(e) = git(&a, &ws).await {
+            let _ = git(&["merge", "--abort"], &ws).await;
+            return Err(format!("La rama choca con main y no se pudo unir sola: {e}"));
+        }
+    }
+    let rama = rama_de(sid);
+    git_con_credenciales(st, &["push", "origin", &rama], &ws).await?;
+    git_con_credenciales(st, &["push", "origin", "HEAD:main"], &ws).await?;
+    Ok(json!({ "commits": n, "rama": rama }))
+}
+
 /// Punto único de entrada de `/api/dev/{accion}`.
 pub async fn manejar(st: &AppState, accion: &str, b: &Value) -> R<Value> {
     let (sol, sid) = (txt(b, "solucionId"), txt(b, "sesionId"));
@@ -1648,17 +1685,8 @@ pub async fn manejar(st: &AppState, accion: &str, b: &Value) -> R<Value> {
     if accion == "captura" {
         return captura(&sid, &txt(b, "nombre"));
     }
-    if accion == "pendiente" {
-        validar_repo(st, &sol, es_demo(st, &sid).await).await?;
-        let ws = ruta_ws(&sid);
-        if !ws.join(".git").exists() {
-            return Ok(json!({ "commits": 0 }));
-        }
-        git_con_credenciales(st, &["fetch", "origin", "main"], &ws).await?;
-        // Con «squash» los commits no quedan en main pero el contenido sí: entonces no hay nada pendiente.
-        let igual = git(&["diff", "--quiet", "origin/main", "HEAD"], &ws).await.is_ok();
-        let n = if igual { 0 } else { git(&["rev-list", "--count", "origin/main..HEAD"], &ws).await?.trim().parse::<u64>().unwrap_or(0) };
-        return Ok(json!({ "commits": n, "rama": rama_de(&sid) }));
+    if accion == "publicar" {
+        return publicar_demo(st, &sol, &sid).await;
     }
     let (ws, rama, raiz) = espacio(st, &sol, &sid).await?;
     match accion {
