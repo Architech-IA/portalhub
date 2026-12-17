@@ -1648,6 +1648,18 @@ pub async fn manejar(st: &AppState, accion: &str, b: &Value) -> R<Value> {
     if accion == "captura" {
         return captura(&sid, &txt(b, "nombre"));
     }
+    if accion == "pendiente" {
+        validar_repo(st, &sol, es_demo(st, &sid).await).await?;
+        let ws = ruta_ws(&sid);
+        if !ws.join(".git").exists() {
+            return Ok(json!({ "commits": 0 }));
+        }
+        git_con_credenciales(st, &["fetch", "origin", "main"], &ws).await?;
+        // Con «squash» los commits no quedan en main pero el contenido sí: entonces no hay nada pendiente.
+        let igual = git(&["diff", "--quiet", "origin/main", "HEAD"], &ws).await.is_ok();
+        let n = if igual { 0 } else { git(&["rev-list", "--count", "origin/main..HEAD"], &ws).await?.trim().parse::<u64>().unwrap_or(0) };
+        return Ok(json!({ "commits": n, "rama": rama_de(&sid) }));
+    }
     let (ws, rama, raiz) = espacio(st, &sol, &sid).await?;
     match accion {
         "perfil" => perfil(&ws, &sol, &sid, b).await,

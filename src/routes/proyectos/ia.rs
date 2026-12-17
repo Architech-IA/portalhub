@@ -795,6 +795,12 @@ async fn escribir(st: &AppState, nombre: &str, a: &Value, c: &CtxHerr<'_>) -> St
                 if !hay_demo {
                     return "Error: la demo todavía no tiene su repositorio propio.".into();
                 }
+                // Publicar con trabajo sin fusionar deja la versión anterior: se avisa antes de pedir la confirmación.
+                let pend = crate::routes::motor::llamar_t(st, "/api/dev/pendiente", json!({ "solucionId": c.solucion_id, "sesionId": c.sesion_id }), 90).await.unwrap_or(Value::Null);
+                if let Some(n) = pend["commits"].as_u64().filter(|n| *n > 0) {
+                    let rama = pend["rama"].as_str().unwrap_or("de la sesión");
+                    return format!("Error: NO se propuso el despliegue. La rama {rama} tiene {n} commit(s) que todavía no están en main, así que se publicaría la versión anterior. Di a la persona que pulse «Desarrollo» > «Subir rama», abra y fusione el pull request en GitHub, y que te avise para volver a proponerlo.");
+                }
                 let nombre_sol = fetch_text_opt(&st.pool, r#"SELECT nombre FROM "Solucion" WHERE id = $1"#, &[B::T(c.solucion_id.into())]).await.ok().flatten().unwrap_or_default();
                 let url = format!("https://{}.{}", crate::motor::despliegue::slug_demo(&nombre_sol), crate::motor::despliegue::DOMINIO);
                 return match crear_accion(st, c.solucion_id, c.sesion_id, "DESPLIEGUE", "Publicar la demo en su propia URL", json!({ "nota": nota, "entorno": "demo" }), "Un despliegue siempre lo confirma un administrador").await {
