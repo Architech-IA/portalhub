@@ -615,9 +615,57 @@ async fn crear_accion(st: &AppState, sol: &str, sesion: &str, tipo: &str, titulo
 }
 
 /// Demo/MVP: fusiona la rama de la sesión en main del repositorio de la demo y la despliega.
-async fn publicar_demo(st: &AppState, sol: &str, sesion: &str) -> Result<Value, String> {
-    crate::routes::motor::llamar_t(st, "/api/dev/publicar", json!({ "solucionId": sol, "sesionId": sesion }), 180).await?;
-    crate::routes::motor::llamar_t(st, &format!("/api/proyectos/{sol}/deploy/demo"), json!({}), 1500).await
+/// Después de desplegar, un agente abre la demo en un navegador y comprueba el cambio; si hay un fallo grave, main y la demo
+/// vuelven a la versión anterior. El resultado trae `verificacion`, `revertida` y los posibles errores de esos pasos.
+async fn publicar_demo(st: &AppState, sol: &str, sesion: &str, nota: &str) -> Result<Value, String> {
+    let p = crate::routes::motor::llamar_t(st, "/api/dev/publicar", json!({ "solucionId": sol, "sesionId": sesion }), 180).await?;
+    let mut d = crate::routes::motor::llamar_t(st, &format!("/api/proyectos/{sol}/deploy/demo"), json!({}), 1500).await?;
+    if p["commits"].as_u64().unwrap_or(0) == 0 {
+        return Ok(d);
+    }
+    let cambios = p["cambios"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("; ")).unwrap_or_default();
+    let cambio = format!("{} (commits: {})", nota.trim(), cambios);
+    match crate::routes::motor::llamar_t(st, "/api/dev/verificar_demo", json!({ "solucionId": sol, "sesionId": sesion, "cambio": cambio }), 600).await {
+        Err(e) => d["verificacion_error"] = json!(e),
+        Ok(v) => {
+            let graves = v["graves"].as_u64().unwrap_or(0);
+            d["verificacion"] = v;
+            if graves > 0 {
+                match crate::routes::motor::llamar_t(st, "/api/dev/revertir_demo", json!({ "solucionId": sol, "sesionId": sesion, "previo": p["previo"] }), 180).await {
+                    Err(e) => d["revertida_error"] = json!(e),
+                    Ok(_) => match crate::routes::motor::llamar_t(st, &format!("/api/proyectos/{sol}/deploy/demo"), json!({}), 1500).await {
+                        Ok(d2) => {
+                            d["revertida"] = json!(true);
+                            d["url"] = d2["url"].clone();
+                        }
+                        Err(e) => d["revertida_error"] = json!(format!("main volvió atrás pero la demo no se pudo redesplegar: {e}")),
+                    },
+                }
+            }
+        }
+    }
+    Ok(d)
+}
+
+/// Texto sobre la verificación automática para el asistente o para el aviso de la conversación.
+fn informe_verificacion(d: &Value) -> String {
+    let lista = d["verificacion"]["hallazgos"]
+        .as_array()
+        .map(|a| a.iter().map(|h| format!("\n- [{}] {}: {} (esperado: {})", h["gravedad"].as_str().unwrap_or("?"), h["pantalla"].as_str().unwrap_or("?"), h["problema"].as_str().unwrap_or(""), h["esperado"].as_str().unwrap_or(""))).collect::<String>())
+        .unwrap_or_default();
+    if let Some(e) = d["verificacion_error"].as_str() {
+        return format!("\nNo se pudo verificar sola ({e}): compruébalo con dev_probar_flujo objetivo=demo.");
+    }
+    if d["verificacion"].is_null() {
+        return String::new();
+    }
+    if let Some(e) = d["revertida_error"].as_str() {
+        return format!("\n⚠ La verificación encontró fallos graves y NO se pudo volver atrás ({e}). La demo publicada tiene estos problemas:{lista}");
+    }
+    if d["revertida"] == true {
+        return format!("\n⚠ La verificación en un navegador encontró fallos graves y la demo VOLVIÓ a la versión anterior. El cambio NO está publicado:{lista}\nDile la verdad a la persona, corrige en la rama, haz dev_commit y publica de nuevo.");
+    }
+    format!("\nVerificada en un navegador: {}{lista}", d["verificacion"]["resumen"].as_str().unwrap_or("sin comentarios"))
 }
 
 async fn escribir(st: &AppState, nombre: &str, a: &Value, c: &CtxHerr<'_>) -> String {
@@ -810,13 +858,15 @@ async fn escribir(st: &AppState, nombre: &str, a: &Value, c: &CtxHerr<'_>) -> St
                             let _ = exec(&pool, r#"UPDATE "ProyectoMensaje" SET "updatedAt" = NOW() WHERE "sesionId" = $1 AND estado = 'GENERANDO'"#, &[B::T(sid.clone())]).await;
                         }
                     });
-                    let r = publicar_demo(st, c.solucion_id, c.sesion_id).await;
+                    let r = publicar_demo(st, c.solucion_id, c.sesion_id, &nota).await;
                     latido.abort();
                     return match r {
+                        Ok(v) if v["revertida"] == true => format!("Demo NO publicada: se revirtió.{}", informe_verificacion(&v)),
                         Ok(v) => format!(
-                            "Demo publicada en: {} \n- {}\nEl proyecto final no se tocó. Compruébalo con dev_probar_flujo objetivo=demo antes de dar el cambio por visto.",
+                            "Demo publicada en: {} \n- {}\nEl proyecto final no se tocó.{}",
                             v["url"].as_str().unwrap_or("(sin URL)"),
-                            v["notas"].as_array().map(|n| n.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("\n- ")).unwrap_or_default()
+                            v["notas"].as_array().map(|n| n.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("\n- ")).unwrap_or_default(),
+                            if v["verificacion"].is_null() && v["verificacion_error"].is_null() { "\nCompruébalo con dev_probar_flujo objetivo=demo antes de dar el cambio por visto.".to_string() } else { informe_verificacion(&v) }
                         ),
                         Err(e) => format!("Error: la demo NO se publicó (la versión anterior, si había, sigue en pie): {e}"),
                     };
@@ -1033,11 +1083,13 @@ pub(super) async fn decidir_accion(State(st): State<AppState>, o: Opcional, Path
                                 Err(e) => format!("⏪ La reversión confirmada por {quien} FALLÓ (la versión actual sigue en pie): {e}"),
                             }
                         } else if carga["entorno"] == "demo" {
-                            match publicar_demo(&st2, &sol2, &sid2).await.inspect(|v| publicada = v["url"].as_str().map(String::from)) {
+                            match publicar_demo(&st2, &sol2, &sid2, carga["nota"].as_str().unwrap_or("")).await.inspect(|v| if v["revertida"] != true { publicada = v["url"].as_str().map(String::from) }) {
+                                Ok(v) if v["revertida"] == true => format!("🚀 La demo confirmada por {quien} NO quedó publicada: falló la verificación y volvió a la versión anterior.{}", informe_verificacion(&v)),
                                 Ok(v) => format!(
-                                    "🚀 **Demo publicada** (confirmado por {quien}): {}\n- {}\n- Solo entra el equipo con su cuenta del portal; el proyecto final no se tocó.",
+                                    "🚀 **Demo publicada** (confirmado por {quien}): {}\n- {}\n- Solo entra el equipo con su cuenta del portal; el proyecto final no se tocó.{}",
                                     v["url"].as_str().unwrap_or("(sin URL)"),
-                                    v["notas"].as_array().map(|n| n.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("\n- ")).unwrap_or_default()
+                                    v["notas"].as_array().map(|n| n.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("\n- ")).unwrap_or_default(),
+                                    informe_verificacion(&v)
                                 ),
                                 Err(e) => format!("🚀 El despliegue de la demo confirmado por {quien} FALLÓ (la versión anterior de la demo, si había, sigue en pie): {e}"),
                             }

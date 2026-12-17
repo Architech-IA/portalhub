@@ -1649,6 +1649,8 @@ async fn publicar_demo(st: &AppState, sol: &str, sid: &str) -> R<Value> {
     if n == 0 || git(&["diff", "--quiet", "origin/main", "HEAD"], &ws).await.is_ok() {
         return Ok(json!({ "commits": 0 }));
     }
+    let previo = git(&["rev-parse", "origin/main"], &ws).await?.trim().to_string();
+    let cambios: Vec<String> = git(&["log", "--format=%s", "-n", "10", "origin/main..HEAD"], &ws).await.unwrap_or_default().lines().map(String::from).collect();
     if git(&["merge-base", "--is-ancestor", "origin/main", "HEAD"], &ws).await.is_err() {
         let mut a: Vec<&str> = IDENTIDAD.to_vec();
         a.extend_from_slice(&["merge", "--no-edit", "origin/main"]);
@@ -1660,7 +1662,54 @@ async fn publicar_demo(st: &AppState, sol: &str, sid: &str) -> R<Value> {
     let rama = rama_de(sid);
     git_con_credenciales(st, &["push", "origin", &rama], &ws).await?;
     git_con_credenciales(st, &["push", "origin", "HEAD:main"], &ws).await?;
-    Ok(json!({ "commits": n, "rama": rama }))
+    Ok(json!({ "commits": n, "rama": rama, "previo": previo, "cambios": cambios }))
+}
+
+/// Abre la demo ya desplegada en un navegador y comprueba el cambio recién publicado. Devuelve los hallazgos y cuántos son graves.
+async fn verificar_demo(st: &AppState, sol: &str, sid: &str, cambio: &str) -> R<Value> {
+    if !es_demo(st, sid).await {
+        return Err("Solo aplica a la sesión que construye la demo.".into());
+    }
+    let f = fetch_json_opt(&st.pool, r#"SELECT jsonb_build_object('puerto', "deployPort", 'estado', "deployStatus") FROM "Solucion" WHERE id = $1"#, &[B::T(sol.into())]).await.map_err(|e| e.to_string())?.ok_or("No encontré la Solución.")?;
+    let puerto = match (f["puerto"].as_i64(), f["estado"].as_str()) {
+        (Some(p), Some("LIVE")) => p,
+        _ => return Err("La demo no figura como en línea.".into()),
+    };
+    let inf = super::probador_visual::probar_cambio(st, sol, &format!("http://127.0.0.1:{puerto}"), cambio).await?;
+    let hs: Vec<Value> = inf["hallazgos"]
+        .as_array()
+        .map(|a| a.iter().map(|h| { let mut h = h.clone(); if let Some(o) = h.as_object_mut() { o.remove("foto"); } h }).collect())
+        .unwrap_or_default();
+    let graves = hs.iter().filter(|h| h["gravedad"].as_str() == Some("alta")).count();
+    Ok(json!({ "resumen": inf["resumen"], "hallazgos": hs, "graves": graves }))
+}
+
+/// Deja main de la demo con el contenido que tenía antes de la publicación (sin reescribir historia) y marca esa reversión
+/// como ya incorporada en la rama de la sesión, para que el siguiente intento pueda volver a publicar los cambios corregidos.
+async fn revertir_demo(st: &AppState, sol: &str, sid: &str, previo: &str) -> R<Value> {
+    if !es_demo(st, sid).await {
+        return Err("Solo aplica a la sesión que construye la demo.".into());
+    }
+    validar_repo(st, sol, true).await?;
+    if previo.len() < 7 || !previo.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Falta la versión anterior a la que volver.".into());
+    }
+    let ws = ruta_ws(sid);
+    git_con_credenciales(st, &["fetch", "origin", "main"], &ws).await?;
+    if git(&["merge-base", "--is-ancestor", previo, "origin/main"], &ws).await.is_err() {
+        return Err("La versión anterior no forma parte de main: no se revierte sola.".into());
+    }
+    let arbol = format!("{previo}^{{tree}}");
+    let mut a: Vec<&str> = IDENTIDAD.to_vec();
+    a.extend_from_slice(&["commit-tree", arbol.as_str(), "-p", "origin/main", "-m", "Revertir la última publicación de la demo (la verificación automática falló)"]);
+    let nuevo = git(&a, &ws).await?.trim().to_string();
+    git_con_credenciales(st, &["push", "origin", &format!("{nuevo}:refs/heads/main")], &ws).await?;
+    git_con_credenciales(st, &["fetch", "origin", "main"], &ws).await?;
+    let mut m: Vec<&str> = IDENTIDAD.to_vec();
+    m.extend_from_slice(&["merge", "-s", "ours", "--no-edit", "origin/main"]);
+    git(&m, &ws).await?;
+    git_con_credenciales(st, &["push", "origin", &rama_de(sid)], &ws).await?;
+    Ok(json!({ "ok": true, "sha": nuevo }))
 }
 
 /// Punto único de entrada de `/api/dev/{accion}`.
@@ -1687,6 +1736,12 @@ pub async fn manejar(st: &AppState, accion: &str, b: &Value) -> R<Value> {
     }
     if accion == "publicar" {
         return publicar_demo(st, &sol, &sid).await;
+    }
+    if accion == "verificar_demo" {
+        return verificar_demo(st, &sol, &sid, &txt(b, "cambio")).await;
+    }
+    if accion == "revertir_demo" {
+        return revertir_demo(st, &sol, &sid, &txt(b, "previo")).await;
     }
     let (ws, rama, raiz) = espacio(st, &sol, &sid).await?;
     match accion {
