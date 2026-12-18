@@ -2140,6 +2140,18 @@ async fn sesion_crear(State(st): State<AppState>, o: Opcional, Path(id): Path<St
         titulo_por_defecto = "Asistente de la fase".to_string();
         fase_clave = Some(fc);
     }
+    // Una sola sesión activa por actividad: si ya existe, se devuelve esa en vez de crear otra.
+    if let (Some(k), Some(f)) = (s(&body, "actividad"), fase_clave.clone()) {
+        let previa = fetch_json_opt(
+            &st.pool,
+            r#"SELECT to_jsonb(s) FROM "ProyectoSesion" s WHERE "solucionId" = $1 AND "faseClave" = $2 AND "actividadClave" = $3 AND estado = 'ACTIVA' AND (NOT privada OR "creadaPorId" = $4) ORDER BY "createdAt" LIMIT 1"#,
+            &[B::T(id.clone()), B::T(f), B::T(k), B::T(u.id.clone())],
+        )
+        .await?;
+        if let Some(p) = previa {
+            return Ok((StatusCode::OK, Json(p)));
+        }
+    }
     let titulo: String = s(&body, "titulo").map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).map(|t| t.chars().take(80).collect()).unwrap_or(titulo_por_defecto);
     let privada = crate::util::truthy(&body, "privada");
     let fase_de_actividad = fase_clave.clone();
@@ -2289,6 +2301,10 @@ async fn mensaje_enviar(State(st): State<AppState>, o: Opcional, Path((id, sid))
     }
     // Una actividad lanzada desde el chat (/tasks): esta conversación pasa a trabajarla y su tarea queda en curso
     if let (Some(k), Some(f)) = (s(&b, "actividad"), se["faseClave"].as_str()) {
+        // «Construir la demo» siempre tiene su propia sesión: una conversación de otra actividad no se convierte en ella.
+        if k == ACTIVIDAD_CONSTRUIR && se["actividadClave"].as_str() != Some(ACTIVIDAD_CONSTRUIR) {
+            return Err(ApiError::new(StatusCode::CONFLICT, "«Construir la demo» tiene su propia sesión: ábrela desde la actividad («Iniciar con IA» o «Abrir»)."));
+        }
         let existe = fetch_text_opt(&st.pool, r#"SELECT clave FROM "FaseActividad" WHERE "solucionId" = $1 AND fase = $2 AND clave = $3"#, &[B::T(id.clone()), B::T(f.to_string()), B::T(k.clone())]).await?.is_some();
         if existe {
             exec(&st.pool, r#"UPDATE "ProyectoSesion" SET "actividadClave" = $2, "updatedAt" = NOW() WHERE id = $1"#, &[B::T(sid.clone()), B::T(k.clone())]).await?;
