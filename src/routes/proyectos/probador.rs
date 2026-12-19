@@ -13,7 +13,10 @@ async fn leer(st: &AppState, id: &str) -> ApiResult<Value> {
         &[B::T(id.into())],
     )
     .await?;
-    Ok(f.unwrap_or_else(|| json!({ "estado": "sin_probar" })))
+    let mut v = f.unwrap_or_else(|| json!({ "estado": "sin_probar" }));
+    let demo = fetch_json_opt(&st.pool, r#"SELECT to_jsonb(COALESCE("demoStatus" = 'LIVE', false)) FROM "Solucion" WHERE id = $1"#, &[B::T(id.into())]).await?;
+    v["esDemo"] = demo.unwrap_or(Value::Bool(false));
+    Ok(v)
 }
 
 pub(super) async fn obtener(State(st): State<AppState>, o: Opcional, Path(id): Path<String>) -> ApiResult<Json<Value>> {
@@ -39,6 +42,9 @@ pub(super) async fn probar(State(st): State<AppState>, o: Opcional, Path(id): Pa
 pub(super) async fn corregir(State(st): State<AppState>, o: Opcional, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     exigir_escritura(&st, &o, &id).await?;
     let p = leer(&st, &id).await?;
+    if p["esDemo"] == true {
+        return Err(ApiError::bad_request("Lo probado es la demo, que tiene su propio repositorio: corrige los fallos en la sesión de construir la demo"));
+    }
     if p["estado"] != "con_fallos" || p["tareaId"].is_string() {
         return Err(ApiError::bad_request("No hay fallos pendientes de enviar"));
     }

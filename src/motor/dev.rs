@@ -681,6 +681,13 @@ fn variables_de(sol: &str) -> Vec<(String, String)> {
     std::fs::read_to_string(ruta_vars(sol)).unwrap_or_default().lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
 
+/// Usuario y clave de PRUEBA para que el probador visual pase la pantalla de ingreso. El modelo nunca recibe los valores.
+pub fn credencial_probador(sol: &str) -> Option<(String, String)> {
+    let v = variables_de(sol);
+    let de = |n: &str| v.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone());
+    Some((de("PROBADOR_USUARIO")?, de("PROBADOR_CLAVE")?))
+}
+
 fn nombre_variable_ok(n: &str) -> bool {
     !n.is_empty() && n.len() <= 60 && n.chars().enumerate().all(|(i, c)| c == '_' || c.is_ascii_uppercase() || (i > 0 && c.is_ascii_digit()))
 }

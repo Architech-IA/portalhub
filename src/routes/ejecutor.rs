@@ -235,7 +235,7 @@ async fn deploy_estado(State(st): State<AppState>, o: Opcional, Path(id): Path<S
     autenticado(&o)?;
     fetch_json_opt(
         &st.pool,
-        r#"SELECT jsonb_build_object('deployUrl', "deployUrl", 'deployStatus', "deployStatus", 'deployedAt', "deployedAt", 'deployPort', "deployPort") FROM "Solucion" WHERE id = $1"#,
+        r#"SELECT jsonb_build_object('deployUrl', "deployUrl", 'deployStatus', "deployStatus", 'deployedAt', "deployedAt", 'deployPort', "deployPort", 'demoStatus', "demoStatus") FROM "Solucion" WHERE id = $1"#,
         &[B::T(id)],
     )
     .await?

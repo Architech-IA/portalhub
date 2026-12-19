@@ -111,6 +111,11 @@ ESPECIFICACIÓN DE LA DEMO:
 {}"#,
         crate::routes::soluciones_ia::truncar(spec, crate::routes::proyectos::TOPE_COMPLETO)
     );
+    let acceso = super::dev::credencial_probador(sol);
+    let system = match acceso {
+        Some(_) => format!("{system}\n\nINGRESO: hay un usuario de prueba. En la pantalla de ingreso usa la acción escribir con el valor literal {{{{usuario}}}} en el campo de usuario y {{{{clave}}}} en el de contraseña; el sistema pone los valores reales."),
+        None => system,
+    };
     let mut hijo = tokio::process::Command::new(super::dev::node_bin())
         .args([SCRIPT, base])
         .stdin(Stdio::piped())
@@ -126,8 +131,22 @@ ESPECIFICACIÓN DE LA DEMO:
     let mut historia: Vec<Value> = vec![];
     for turno in 1..=turnos {
         guardar(st, sol, "probando", vuelta, &json!({ "progreso": format!("Probando la demo… turno {turno} de {turnos}") })).await;
+        if let Some((u, c)) = &acceso {
+            for p in pasos.as_array_mut().into_iter().flatten().filter(|p| p["accion"] == "escribir") {
+                match p["valor"].as_str() {
+                    Some("{{usuario}}") => p["valor"] = json!(u),
+                    Some("{{clave}}") => p["valor"] = json!(c),
+                    _ => {}
+                }
+            }
+        }
         entrada.write_all(format!("{}\n", json!({ "pasos": pasos })).as_bytes()).await.map_err(|e| e.to_string())?;
         let linea = tokio::time::timeout(Duration::from_secs(90), salida.next_line()).await.map_err(|_| "El navegador no respondió.")?.map_err(|e| e.to_string())?.ok_or("El navegador se cerró.")?;
+        // La clave de prueba no llega al modelo aunque la demo la pinte en pantalla.
+        let linea = match &acceso {
+            Some((_, c)) if c.len() >= 4 => linea.replace(c.as_str(), "••••"),
+            _ => linea,
+        };
         let v: Value = serde_json::from_str(&linea).map_err(|_| "Respuesta ilegible del navegador.")?;
         let foto = v["foto"].as_str().unwrap_or("").to_string();
         fotos.push(foto.clone());
