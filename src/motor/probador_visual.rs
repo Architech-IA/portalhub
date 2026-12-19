@@ -29,8 +29,17 @@ async fn guardar(st: &AppState, sol: &str, estado: &str, vuelta: i64, informe: &
 
 /// Valida y lanza la prueba en segundo plano.
 pub async fn lanzar(st: &AppState, sol: &str) -> Result<(), String> {
+    lanzar_en(st, sol, false).await
+}
+
+/// Igual que `lanzar`, pero prueba la DEMO desplegada (puerto `demoPort`); si la demo no está en línea, cae al despliegue del proyecto.
+pub async fn lanzar_demo(st: &AppState, sol: &str) -> Result<(), String> {
+    lanzar_en(st, sol, true).await
+}
+
+async fn lanzar_en(st: &AppState, sol: &str, demo: bool) -> Result<(), String> {
     let spec = crate::routes::soluciones_ia::spec_demo(st, sol).await.ok_or("Este proyecto no tiene spec de la demo.")?;
-    let f = fetch_json_opt(&st.pool, r#"SELECT jsonb_build_object('puerto', "deployPort", 'estado', "deployStatus") FROM "Solucion" WHERE id = $1"#, &[B::T(sol.into())])
+    let f = fetch_json_opt(&st.pool, r#"SELECT jsonb_build_object('puerto', CASE WHEN $2::bool AND "demoStatus"='LIVE' THEN "demoPort" ELSE "deployPort" END, 'estado', CASE WHEN $2::bool AND "demoStatus"='LIVE' THEN "demoStatus" ELSE "deployStatus" END) FROM "Solucion" WHERE id = $1"#, &[B::T(sol.into()), B::Bo(demo)])
         .await
         .map_err(|e| e.to_string())?
         .ok_or("No encontré la Solución.")?;

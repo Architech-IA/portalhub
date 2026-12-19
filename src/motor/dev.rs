@@ -1670,7 +1670,7 @@ async fn verificar_demo(st: &AppState, sol: &str, sid: &str, cambio: &str) -> R<
     if !es_demo(st, sid).await {
         return Err("Solo aplica a la sesión que construye la demo.".into());
     }
-    let f = fetch_json_opt(&st.pool, r#"SELECT jsonb_build_object('puerto', "deployPort", 'estado', "deployStatus") FROM "Solucion" WHERE id = $1"#, &[B::T(sol.into())]).await.map_err(|e| e.to_string())?.ok_or("No encontré la Solución.")?;
+    let f = fetch_json_opt(&st.pool, r#"SELECT jsonb_build_object('puerto', CASE WHEN $2::bool AND "demoStatus"='LIVE' THEN "demoPort" ELSE "deployPort" END, 'estado', CASE WHEN $2::bool AND "demoStatus"='LIVE' THEN "demoStatus" ELSE "deployStatus" END) FROM "Solucion" WHERE id = $1"#, &[B::T(sol.into()), B::Bo(true)]).await.map_err(|e| e.to_string())?.ok_or("No encontré la Solución.")?;
     let puerto = match (f["puerto"].as_i64(), f["estado"].as_str()) {
         (Some(p), Some("LIVE")) => p,
         _ => return Err("La demo no figura como en línea.".into()),
