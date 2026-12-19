@@ -393,7 +393,7 @@
         {
           "clave": "validar_demo",
           "titulo": "Validar la demo con el probador visual",
-          "tipo": "HUMANA",
+          "tipo": "AGENTE",
           "area": "Development",
           "backlogType": "TASK",
           "prioridad": "HIGH",
