@@ -66,6 +66,7 @@ pub async fn call_open_code_messages(
     let mut todos = vec![json!({ "role": "system", "content": system })];
     todos.extend(mensajes.iter().cloned());
 
+    let mut tope = max_tokens;
     for intento in 1..=MAX_INTENTOS {
         let res = st
             .http
@@ -76,7 +77,7 @@ pub async fn call_open_code_messages(
             .json(&json!({
                 "model": st.cfg.opencode_model,
                 "messages": todos,
-                "max_tokens": max_tokens,
+                "max_tokens": tope,
             }))
             .send()
             .await
@@ -111,6 +112,13 @@ pub async fn call_open_code_messages(
             .unwrap_or("")
             .to_string();
         if contenido.trim().is_empty() {
+            let motivo = data.pointer("/choices/0/finish_reason").and_then(|m| m.as_str()).unwrap_or("?");
+            tracing::warn!("[opencode] respuesta vacía en {session} (motivo: {motivo}, tope {tope}, intento {intento}/{MAX_INTENTOS})");
+            // Los modelos que razonan pueden gastar todo el tope pensando: se reintenta con más margen.
+            if intento < MAX_INTENTOS {
+                tope = tope.saturating_mul(2).min(max_tokens.max(32_000));
+                continue;
+            }
             return Err("El modelo devolvió una respuesta vacía.".into());
         }
         return Ok(contenido);
