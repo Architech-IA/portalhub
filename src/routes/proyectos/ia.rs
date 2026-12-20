@@ -27,6 +27,8 @@ pub(super) static HERRAMIENTAS_ESCRITURA: LazyLock<Vec<Value>> = LazyLock::new(|
         json!({"type":"function","function":{"name":"proponer_criterio","description":"Propone marcar UN criterio de la puerta de la fase actual porque el trabajo de esta sesión lo cumple. Queda PENDIENTE: una persona (administrador) lo acepta o lo rechaza en el aviso sobre la conversación; tú no marcas nada. Antes usa consultar_puerta para ver los números.","parameters":{"type":"object","properties":{"indice":{"type":"integer","description":"Número del criterio (1, 2, 3…) tal como lo lista consultar_puerta"},"motivo":{"type":"string","description":"En qué se basa: qué se hizo o se decidió en la sesión (lo ve quien confirma)"}},"required":["indice","motivo"]}}}),
         json!({"type":"function","function":{"name":"proponer_tareas","description":"Propone tareas de backlog. Quedan PENDIENTES: una persona las confirma antes de que se creen.","parameters":{"type":"object","properties":{"tareas":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string","description":"verbo + resultado, máx. 120 caracteres"},"description":{"type":"string","description":"qué hacer y cómo se verifica"},"priority":{"type":"string","enum":["LOW","MEDIUM","HIGH","CRITICAL"]},"areaSlug":{"type":"string","description":"dev|data|infra|qa|sales|operations|finance|marketing|people|delivery|security"}},"required":["title"]},"description":"Entre 1 y 15 tareas concretas; no repitas las que ya existen en el backlog"}},"required":["tareas"]}}}),
         json!({"type":"function","function":{"name":"proponer_plan","description":"Propone épicas y sprints del proyecto (y qué tareas del backlog van en cada sprint). Quedan PENDIENTES: una persona los confirma y recién ahí se crean, con la numeración de siempre. Úsalo cuando la persona pida planificar o reorganizar el trabajo en sprints; busca antes las tareas con consultar_backlog.","parameters":{"type":"object","properties":{"epicas":{"type":"array","items":{"type":"object","properties":{"nombre":{"type":"string"},"descripcion":{"type":"string"},"inicio":{"type":"string","description":"AAAA-MM-DD"},"fin":{"type":"string","description":"AAAA-MM-DD"}},"required":["nombre"]},"description":"Hasta 5 épicas nuevas (opcional si los sprints van en épicas que ya existen)"},"sprints":{"type":"array","items":{"type":"object","properties":{"nombre":{"type":"string"},"objetivo":{"type":"string"},"epica":{"type":"string","description":"Nombre de una épica propuesta aquí o ya existente"},"inicio":{"type":"string"},"fin":{"type":"string"},"tareas":{"type":"array","items":{"type":"string"},"description":"Códigos (taskCode) de tareas del backlog sin sprint que se asignan a este sprint"}},"required":["nombre"]},"description":"Hasta 10 sprints"}}}}}),
+        json!({"type":"function","function":{"name":"probar_demo","description":"LANZA el probador visual contra la demo publicada: abre la demo en un navegador, la usa como una persona y la compara con la spec de la demo y el estilo visual. Tarda varios minutos y gasta créditos: úsalo cuando la persona pida validar o probar la demo. Después consulta el veredicto con resultado_probador. Para pasar la pantalla de ingreso usa el usuario de prueba guardado en la ventana «Probar» de la tarjeta (tú no ves la contraseña).","parameters":{"type":"object","properties":{}}}}),
+        json!({"type":"function","function":{"name":"resultado_probador","description":"Veredicto e informe de la última prueba visual de la demo (hallazgos por gravedad). Si aún está probando, espera un minuto antes de responder: puedes volver a llamarla. Solo lectura.","parameters":{"type":"object","properties":{}}}}),
         json!({"type":"function","function":{"name":"consultar_despliegue","description":"Dice si el proyecto está desplegado, en qué URL y desde cuándo. Solo lectura.","parameters":{"type":"object","properties":{}}}}),
         json!({"type":"function","function":{"name":"proponer_despliegue","description":"Propone desplegar el proyecto a producción (su URL propia con HTTPS). En producción se despliega SOLO lo ya fusionado en main (antes, una persona debe haber subido y fusionado la rama de trabajo); con entorno=pruebas se levanta una copia aparte, en otra URL, desde una rama que una persona ya subió (con su propia base de datos desechable y las variables de prueba del proyecto, sin nada de producción; se retira sola a las 72 h); con revertir=true se vuelve a la versión de producción anterior al último despliegue. Queda PENDIENTE hasta que un administrador lo confirme; si algo falla, la versión anterior sigue en pie.","parameters":{"type":"object","properties":{"nota":{"type":"string","description":"Qué se despliega y por qué (lo ve quien confirma)"},"entorno":{"type":"string","enum":["produccion","pruebas","demo"],"description":"produccion (por defecto), pruebas, o demo = publica la demo del repositorio de demo en su propia URL, sin tocar el proyecto final (en las sesiones de construir la demo se usa siempre demo; ahí, si la pide un administrador, la herramienta fusiona tu rama en main de la demo y la publica en el momento, sin más confirmaciones)"},"rama":{"type":"string","description":"Solo para pruebas: la rama ya subida al repositorio (por defecto main)"},"revertir":{"type":"boolean","description":"true = volver a la versión de producción anterior"},"base":{"type":"string","enum":["nueva","conservar"],"description":"Solo pruebas: nueva (por defecto) crea una base de datos vacía y desechable; conservar reutiliza la del entorno de pruebas anterior"},"semilla":{"type":"boolean","description":"Solo pruebas: true (por defecto) corre el seed del repositorio (prisma db seed o el script seed) si existe, solo con base nueva. Si quieres datos de ejemplo, escribe ese seed en la rama (y súbela una persona) antes de proponer"},"migrar":{"type":"boolean","description":"true si también hay que aplicar las migraciones de la base de datos del proyecto (se aplican antes de desplegar; se avisa a quien confirma)"}},"required":["nota"]}}}),
         json!({"type":"function","function":{"name":"editar_documento","description":"Sirve también para documentos de fases ANTERIORES (indica «fase») cuando la persona pida ajustarlos; quedan como propuesta y debes decirle que afecta una fase anterior. Cambia PARTES de un documento de la fase que YA EXISTE, sin reescribirlo. Parte de la propuesta pendiente si la hay, o de la versión guardada, y deja el resultado como propuesta que una persona acepta. Antes léelo con leer_documento_fase. Cada cambio es uno de: {buscar, reemplazar} (fragmento exacto y único) · {seccion, contenido} (reemplaza esa sección completa) · {despues_de, contenido} (inserta después de esa sección) · {contenido} (agrega al final).","parameters":{"type":"object","properties":{"fase":{"type":"string","description":"solo si el documento es de una fase ANTERIOR: su clave, p. ej. diagnostico. Vacío = la fase de esta sesión"},"entregable":{"type":"string"},"cambios":{"type":"array","items":{"type":"object","properties":{"buscar":{"type":"string"},"reemplazar":{"type":"string"},"seccion":{"type":"string"},"despues_de":{"type":"string"},"contenido":{"type":"string"}}}}},"required":["entregable","cambios"]}}}),
@@ -161,6 +163,56 @@ fn mostrar_enlace(a: &Value) -> String {
     format!("Tarjeta de enlace lista: «{titulo}». Debajo de tu respuesta aparece una tarjeta para abrirlo.")
 }
 
+/// Pruebas lanzadas por cada sesión desde el último arranque; `suma` las incrementa y devuelve el total.
+fn pruebas_de(sesion: &str, suma: u32) -> u32 {
+    static CUENTA: LazyLock<std::sync::Mutex<std::collections::HashMap<String, u32>>> = LazyLock::new(Default::default);
+    let mut m = CUENTA.lock().unwrap_or_else(|e| e.into_inner());
+    let n = m.entry(sesion.into()).or_insert(0);
+    *n += suma;
+    *n
+}
+
+/// Aviso en la campana del portal cuando la demo pasa, o cuando se agotan las pruebas con fallos.
+async fn avisar_prueba(st: &AppState, c: &CtxHerr<'_>, resultado: &str) {
+    let estado = serde_json::from_str::<Value>(resultado).ok().and_then(|v| v["estado"].as_str().map(String::from));
+    let (titulo, mensaje) = match estado.as_deref() {
+        Some("aprobada") => ("La demo pasó el probador", "Ya puedes revisarla y presentarla."),
+        Some("con_fallos") if pruebas_de(c.sesion_id, 0) >= 3 => ("La demo necesita tu decisión", "Tras 3 pruebas quedan hallazgos."),
+        _ => return,
+    };
+    let r = exec(
+        &st.pool,
+        r#"INSERT INTO "Notification" (id, "userId", type, title, message, link, read, "createdAt")
+           SELECT gen_random_uuid()::text, $1, 'info', $2, $3, $4, false, NOW()
+           WHERE NOT EXISTS (SELECT 1 FROM "Notification" WHERE "userId" = $1 AND title = $2 AND link = $4 AND "createdAt" > NOW() - INTERVAL '10 minutes')"#,
+        &[B::T(c.usuario_id.into()), B::T(titulo.into()), B::T(mensaje.into()), B::T(format!("/oficina?view=proyectos&p={}", c.solucion_id))],
+    )
+    .await;
+    if let Err(e) = r {
+        tracing::error!("[probador] no se pudo avisar: {e}");
+    }
+}
+
+async fn resultado_probador(st: &AppState, solucion: &str) -> String {
+    for intento in 0..13 {
+        let f = fetch_json_opt(&st.pool, r#"SELECT jsonb_build_object('estado', estado, 'vuelta', vuelta, 'informe', informe, 'cuando', "updatedAt", 'parada', "updatedAt" < NOW() - INTERVAL '3 minutes') FROM "ProbadorVisual" WHERE "solucionId" = $1"#, &[B::T(solucion.into())]).await;
+        let Ok(Some(mut v)) = f else { return "La demo todavía no se ha probado. Lánzalo con probar_demo.".into() };
+        if v["estado"] == "probando" && v["parada"] != true && intento < 12 {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            continue;
+        }
+        if let Some(h) = v["informe"]["hallazgos"].as_array_mut() {
+            h.iter_mut().for_each(|x| {
+                if let Some(o) = x.as_object_mut() {
+                    o.remove("foto");
+                }
+            });
+        }
+        return limitar(&v.to_string(), 8000);
+    }
+    String::new()
+}
+
 /// Ejecuta una de estas herramientas. `None` si el nombre no es de este módulo.
 pub(super) async fn ejecutar(st: &AppState, nombre: &str, a: &Value, c: &CtxHerr<'_>) -> Option<String> {
     match nombre {
@@ -169,7 +221,7 @@ pub(super) async fn ejecutar(st: &AppState, nombre: &str, a: &Value, c: &CtxHerr
             c.uso_web.store(true, Ordering::SeqCst);
             Some(web(st, nombre, a).await)
         }
-        "consultar_puerta" | "proponer_ficha_cliente" | "proponer_criterio" | "proponer_tareas" | "proponer_prd" | "proponer_documento" | "editar_documento" | "proponer_cambio_artefacto" | "proponer_plan" | "proponer_despliegue" | "consultar_despliegue" => {
+        "consultar_puerta" | "proponer_ficha_cliente" | "proponer_criterio" | "proponer_tareas" | "proponer_prd" | "proponer_documento" | "editar_documento" | "proponer_cambio_artefacto" | "proponer_plan" | "proponer_despliegue" | "consultar_despliegue" | "probar_demo" | "resultado_probador" => {
             if !c.puede_escribir {
                 return Some("Error: en este proyecto solo la persona asignada puede darte permiso para escribir.".into());
             }
@@ -819,6 +871,23 @@ async fn escribir(st: &AppState, nombre: &str, a: &Value, c: &CtxHerr<'_>) -> St
                 Err(_) => "Error: no se pudo dejar el criterio pendiente.".into(),
             }
         }
+        "probar_demo" if pruebas_de(c.sesion_id, 0) >= 3 => "Error: ya van 3 pruebas en esta sesión. No pruebes más: resume a la persona lo que sigue fallando y pregúntale cómo seguir.".into(),
+        "probar_demo" => match crate::routes::motor::llamar_t(st, "/api/probador", json!({ "solucionId": c.solucion_id }), 30).await {
+            Ok(_) => {
+                pruebas_de(c.sesion_id, 1);
+                let acceso = match variables_motor(st, c.solucion_id, json!({ "op": "listar" })).await {
+                    Ok(Json(v)) => v["nombres"].as_array().map(|a| a.iter().any(|n| n == "PROBADOR_CLAVE")).unwrap_or(false),
+                    Err(_) => false,
+                };
+                format!("Prueba lanzada; tarda varios minutos. Consulta el veredicto con resultado_probador.{}", if acceso { "" } else { " AVISO: no hay usuario de prueba guardado, así que si la demo pide ingreso el probador no pasará de esa pantalla. La persona lo guarda en la ventana «Probar» de la tarjeta de validar." })
+            }
+            Err(e) => format!("Error: {e}"),
+        },
+        "resultado_probador" => {
+            let r = resultado_probador(st, c.solucion_id).await;
+            avisar_prueba(st, c, &r).await;
+            r
+        }
         "consultar_despliegue" => {
             match fetch_json_opt(&st.pool, r#"SELECT jsonb_build_object('estado', "deployStatus", 'url', "deployUrl", 'cuando', "deployedAt", 'repo', repositorio, 'demoUrl', "demoUrl", 'demoEstado', "demoStatus") FROM "Solucion" WHERE id = $1"#, &[B::T(c.solucion_id.into())]).await {
                 Ok(Some(v)) => format!(
@@ -840,7 +909,7 @@ async fn escribir(st: &AppState, nombre: &str, a: &Value, c: &CtxHerr<'_>) -> St
             }
             // En la sesión que construye la demo nunca se toca el proyecto final.
             let en_demo = a["entorno"].as_str() == Some("demo")
-                || fetch_text_opt(&st.pool, r#"SELECT "actividadClave" FROM "ProyectoSesion" WHERE id = $1"#, &[B::T(c.sesion_id.into())]).await.ok().flatten().as_deref() == Some("construir_demo");
+                || fetch_text_opt(&st.pool, r#"SELECT "actividadClave" FROM "ProyectoSesion" WHERE id = $1"#, &[B::T(c.sesion_id.into())]).await.ok().flatten().as_deref().is_some_and(super::programa_demo);
             if en_demo {
                 if a["revertir"] == true {
                     return "Error: la demo no tiene reversión: corrige en la rama, súbela y vuelve a desplegar.".into();
@@ -849,7 +918,7 @@ async fn escribir(st: &AppState, nombre: &str, a: &Value, c: &CtxHerr<'_>) -> St
                 if !hay_demo {
                     return "Error: la demo todavía no tiene su repositorio propio.".into();
                 }
-                let construye = fetch_text_opt(&st.pool, r#"SELECT "actividadClave" FROM "ProyectoSesion" WHERE id = $1"#, &[B::T(c.sesion_id.into())]).await.ok().flatten().as_deref() == Some("construir_demo");
+                let construye = fetch_text_opt(&st.pool, r#"SELECT "actividadClave" FROM "ProyectoSesion" WHERE id = $1"#, &[B::T(c.sesion_id.into())]).await.ok().flatten().as_deref().is_some_and(super::programa_demo);
                 if construye && c.puede_escribir && es_admin(st, c.usuario_id).await {
                     let (pool, sid) = (st.pool.clone(), c.sesion_id.to_string());
                     let latido = tokio::spawn(async move {

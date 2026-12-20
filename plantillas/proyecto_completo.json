@@ -397,7 +397,7 @@
           "area": "Development",
           "backlogType": "TASK",
           "prioridad": "HIGH",
-          "descripcion": "Con la demo desplegada, usar el probador visual: abre la demo en un navegador, la usa como una persona y compara lo que ve con la spec de la demo y el estilo visual. Se lanza solo al desplegar; si hace falta, se lanza a mano desde el despliegue. Si encuentra fallos, enviarlos a Atlas para corregir (máximo dos vueltas) y volver a probar. Termina cuando el probador la aprueba o, si quedan fallos menores, cuando una persona los revisa y los acepta.",
+          "descripcion": "Con la demo desplegada, el agente hace el ciclo completo en su sesión: lanza el probador visual, corrige en el repositorio de la demo lo que encuentre, publica y vuelve a probar. Termina cuando el probador la aprueba. Pregunta a una persona solo si tras 3 pruebas quedan hallazgos, si un fallo reaparece o si corregirlo cambia el alcance.",
           "entregable": "validar_demo"
         },
         {

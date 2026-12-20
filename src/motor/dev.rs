@@ -142,9 +142,9 @@ fn seguro(ws: &Path, ruta: &str) -> R<PathBuf> {
 }
 
 // ── Espacio de trabajo ──────────────────────────────────────────────────────────────────────
-/// Las sesiones de la actividad «Construir la demo» trabajan en el repositorio de la demo, no en el del proyecto final.
+/// Las sesiones de «Construir la demo» y «Validar la demo» trabajan en el repositorio de la demo, no en el del proyecto final.
 async fn es_demo(st: &AppState, sid: &str) -> bool {
-    crate::util::fetch_text_opt(&st.pool, r#"SELECT "actividadClave" FROM "ProyectoSesion" WHERE id = $1"#, &[B::T(sid.into())]).await.ok().flatten().as_deref() == Some("construir_demo")
+    crate::util::fetch_text_opt(&st.pool, r#"SELECT "actividadClave" FROM "ProyectoSesion" WHERE id = $1"#, &[B::T(sid.into())]).await.ok().flatten().as_deref().is_some_and(crate::routes::proyectos::programa_demo)
 }
 
 async fn validar_repo(st: &AppState, sol: &str, demo: bool) -> R<()> {

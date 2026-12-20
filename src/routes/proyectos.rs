@@ -1487,6 +1487,14 @@ fn base_prompt(nombre: &str) -> String {
 
 /// Clave de la actividad de la fase Demo/MVP cuya sesión programa de verdad: recibe las herramientas de código como una sesión de Desarrollo.
 const ACTIVIDAD_CONSTRUIR: &str = "construir_demo";
+const ACTIVIDAD_VALIDAR: &str = "validar_demo";
+
+/// Actividades cuya sesión programa en el repositorio de la demo y puede publicarla.
+pub(crate) fn programa_demo(clave: &str) -> bool {
+    clave == ACTIVIDAD_CONSTRUIR || clave == ACTIVIDAD_VALIDAR
+}
+
+const INSTRUCCIONES_VALIDAR: &str = "\n\nACTIVIDAD «VALIDAR LA DEMO»: la actividad no termina al reportar fallos, termina cuando la demo pasa el probador. Haz el ciclo completo tú, sin pedir permiso entre pasos, desde tu primera respuesta: (1) lanza probar_demo y consulta resultado_probador hasta tener el veredicto; (2) clasifica cada hallazgo como fallo del código o dato de ejemplo envejecido o equivocado (lee el código y la semilla antes de decidir); un dato envejecido se arregla en el código para que no vuelva a pasar, y un usuario de prueba que la persona creó a mano debe quedar en la semilla si reiniciar la demo lo borraría; (3) corrige en el repositorio de la demo, compila, prueba y haz dev_commit; (4) publica con proponer_despliegue entorno=demo; (5) vuelve a lanzar probar_demo. Detente y pregunta a la persona solo en tres casos: ya van 3 pruebas y quedan hallazgos, un mismo fallo reaparece después de corregirlo, o corregirlo exige cambiar el alcance (algo que la spec no pide). Al terminar, resume por ronda qué encontraste, qué corregiste y qué quedó. En el repositorio del proyecto final nunca trabajas. La app recibe DATABASE_URL, SESSION_SECRET y COOKIE_SECURE=1; compilar no tiene internet.";
 
 const INSTRUCCIONES_CONSTRUIR: &str = "\n\nACTIVIDAD «CONSTRUIR LA DEMO O EL MVP»: en esta sesión SÍ construyes la demo tú mismo, con código real; no te limites a planificar ni a proponer tareas. Orden de trabajo: (1) lee la spec de la demo, el diseño técnico, el estilo visual elegido y el backlog; si algo bloquea de verdad, di qué es y pregunta solo eso; (2) el repositorio de la demo es PROPIO y distinto del que tendrá el proyecto final en la ejecución: si aún no existe, propón un nombre terminado en «-demo» y créalo con crear_repositorio cuando la persona lo confirme en un mensaje aparte (no uses el repositorio del proyecto, aunque exista); (3) construye por partes pequeñas: si el backlog ya tiene tareas, sigue su orden (dev_tomar_tarea … dev_cerrar_tarea); si no las tiene, divide la spec en partes tú mismo y dile a la persona cuáles son; (4) compila, prueba y verifica la interfaz después de cada parte; haz dev_commit al pasar; (5) en la demo publicas tú: cuando el cambio esté probado y con dev_commit, usa proponer_despliegue con entorno=demo; fusiona tu rama en main de la demo y la despliega en su propia URL, sin tocar el proyecto final, sin que la persona tenga que ir a GitHub (tarda unos minutos). Si la herramienta responde que quedó propuesto, falta la confirmación de un administrador y no está publicada. Al publicar, otro agente abre la demo en un navegador y comprueba el cambio; si encuentra un fallo grave, la demo vuelve sola a la versión anterior y la respuesta te lo dice: en ese caso el cambio NO está publicado, corrige, haz dev_commit y publica de nuevo. Di siempre la verdad de lo que viste. En el repositorio del proyecto final nunca fusionas tú. La app recibe DATABASE_URL, SESSION_SECRET y COOKIE_SECURE=1. Para probar la demo YA publicada o hacer en ella algo que la persona pida (crear un usuario, cargar un dato) usa dev_probar_flujo con objetivo=demo: entra por dentro y no pasa por la puerta del portal. No uses scripts, curl ni comandos con internet contra su URL pública: reciben la página de acceso y no la demo. Comprueba el resultado dentro de la demo antes de darlo por hecho. Cada vez que haya una URL que la persona deba abrir (el repositorio, la demo, una copia de pruebas), muéstrala con la herramienta mostrar_enlace en vez de pegarla suelta. Límites de este entorno que debes respetar: no existe «npx create-next-app» aquí, así que escribe package.json y los archivos del proyecto tú mismo con dev_escribir e instala con «npm install»; compilar no tiene internet, así que no uses fuentes de Google (next/font/google) ni recursos externos: usa fuentes del sistema o archivos locales; las pruebas, el build y las migraciones corren sin red. Si la spec y el estilo visual se contradicen, no construyas esa parte: pregúntalo una vez.";
 
@@ -1673,7 +1681,7 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
 
         let ctx = construir_contexto(&st, &solucion_id, Some(&s), &usuario_id, ultimo_usuario.map(|m| m.contenido.as_str())).await.map_err(|e| e.to_string())?.ok_or("El proyecto ya no existe.")?;
         let primer_mensaje = msgs.len() == 1;
-        let sin_repo = if s["actividadClave"].as_str() == Some(ACTIVIDAD_CONSTRUIR) {
+        let sin_repo = if s["actividadClave"].as_str().is_some_and(programa_demo) {
             fetch_text_opt(&st.pool, r#"SELECT COALESCE("repositorioDemo", '') FROM "Solucion" WHERE id = $1"#, &[B::T(solucion_id.clone())]).await.ok().flatten().map(|r| r.trim().is_empty()).unwrap_or(true)
         } else {
             ctx.sol["repositorio"].as_str().map(|r| r.is_empty()).unwrap_or(true) && !en_preventa(&st, &s).await
@@ -1690,13 +1698,17 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
         let fase_sesion: Option<String> = s["faseClave"].as_str().map(String::from);
         system.push_str(&ia::instrucciones(puede_escribir));
         let construye = s["actividadClave"] == ACTIVIDAD_CONSTRUIR;
-        let es_dev = s["tipo"] == "DESARROLLO" || construye;
+        let valida = s["actividadClave"] == ACTIVIDAD_VALIDAR;
+        let es_dev = s["tipo"] == "DESARROLLO" || construye || valida;
         let dev_ok = es_dev && puede_escribir && ia::es_admin(&st, &usuario_id).await;
         if es_dev {
             system.push_str(&ia::instrucciones_dev(dev_ok));
         }
         if construye {
             system.push_str(INSTRUCCIONES_CONSTRUIR);
+        }
+        if valida {
+            system.push_str(INSTRUCCIONES_VALIDAR);
         }
         let mut conversacion: Vec<Value> = en_ventana.iter().map(|m| json!({ "role": m.rol, "content": m.contenido })).collect();
         // Una sesión de desarrollo itera muchas veces (editar, probar, corregir): más rondas, más tiempo y respuestas más largas.
@@ -2171,7 +2183,7 @@ async fn sesion_crear(State(st): State<AppState>, o: Opcional, Path(id): Path<St
                 let sid = sid.as_str();
                 exec(&st.pool, r#"UPDATE "ProyectoSesion" SET "actividadClave" = $2 WHERE id = $1"#, &[B::T(sid.into()), B::T(k.clone())]).await?;
                 fila["actividadClave"] = json!(k);
-                if k == ACTIVIDAD_CONSTRUIR {
+                if programa_demo(&k) {
                     exec(&st.pool, r#"UPDATE "ProyectoSesion" SET tipo = 'DESARROLLO' WHERE id = $1"#, &[B::T(sid.into())]).await?;
                     fila["tipo"] = json!("DESARROLLO");
                 }
@@ -2301,14 +2313,14 @@ async fn mensaje_enviar(State(st): State<AppState>, o: Opcional, Path((id, sid))
     }
     // Una actividad lanzada desde el chat (/tasks): esta conversación pasa a trabajarla y su tarea queda en curso
     if let (Some(k), Some(f)) = (s(&b, "actividad"), se["faseClave"].as_str()) {
-        // «Construir la demo» siempre tiene su propia sesión: una conversación de otra actividad no se convierte en ella.
-        if k == ACTIVIDAD_CONSTRUIR && se["actividadClave"].as_str() != Some(ACTIVIDAD_CONSTRUIR) {
-            return Err(ApiError::new(StatusCode::CONFLICT, "«Construir la demo» tiene su propia sesión: ábrela desde la actividad («Iniciar con IA» o «Abrir»)."));
+        // Las actividades que programan la demo siempre tienen su propia sesión: una conversación de otra actividad no se convierte en ella.
+        if programa_demo(&k) && se["actividadClave"].as_str() != Some(k.as_str()) {
+            return Err(ApiError::new(StatusCode::CONFLICT, "Esta actividad de la demo tiene su propia sesión: ábrela desde la actividad («Iniciar con IA» o «Abrir»)."));
         }
         let existe = fetch_text_opt(&st.pool, r#"SELECT clave FROM "FaseActividad" WHERE "solucionId" = $1 AND fase = $2 AND clave = $3"#, &[B::T(id.clone()), B::T(f.to_string()), B::T(k.clone())]).await?.is_some();
         if existe {
             exec(&st.pool, r#"UPDATE "ProyectoSesion" SET "actividadClave" = $2, "updatedAt" = NOW() WHERE id = $1"#, &[B::T(sid.clone()), B::T(k.clone())]).await?;
-            if k == ACTIVIDAD_CONSTRUIR {
+            if programa_demo(&k) {
                 exec(&st.pool, r#"UPDATE "ProyectoSesion" SET tipo = 'DESARROLLO' WHERE id = $1"#, &[B::T(sid.clone())]).await?;
             }
             super::fases::empezar_actividad_de_sesion(&st, &id, f, &k).await;
