@@ -168,8 +168,16 @@ fn pruebas_de(sesion: &str, suma: u32) -> u32 {
     static CUENTA: LazyLock<std::sync::Mutex<std::collections::HashMap<String, u32>>> = LazyLock::new(Default::default);
     let mut m = CUENTA.lock().unwrap_or_else(|e| e.into_inner());
     let n = m.entry(sesion.into()).or_insert(0);
-    *n += suma;
+    *n = n.wrapping_add(suma);
+    if *n > 1_000_000 {
+        *n = 0;
+    }
     *n
+}
+
+/// Una prueba que terminó en error técnico (sin veredicto) no gasta una de las 3.
+fn devolver_prueba(sesion: &str) {
+    pruebas_de(sesion, u32::MAX);
 }
 
 /// Aviso en la campana del portal cuando la demo pasa, o cuando se agotan las pruebas con fallos.
@@ -872,9 +880,14 @@ async fn escribir(st: &AppState, nombre: &str, a: &Value, c: &CtxHerr<'_>) -> St
             }
         }
         "probar_demo" if pruebas_de(c.sesion_id, 0) >= 3 => "Error: ya van 3 pruebas en esta sesión. No pruebes más: resume a la persona lo que sigue fallando y pregúntale cómo seguir.".into(),
-        "probar_demo" => match crate::routes::motor::llamar_t(st, "/api/probador", json!({ "solucionId": c.solucion_id }), 30).await {
+        "probar_demo" => {
+            let previo_con_error = fetch_text_opt(&st.pool, r#"SELECT estado FROM "ProbadorVisual" WHERE "solucionId" = $1"#, &[B::T(c.solucion_id.into())]).await.ok().flatten().as_deref() == Some("error");
+            match crate::routes::motor::llamar_t(st, "/api/probador", json!({ "solucionId": c.solucion_id }), 30).await {
             Ok(_) => {
                 pruebas_de(c.sesion_id, 1);
+                if previo_con_error {
+                    devolver_prueba(c.sesion_id);
+                }
                 let acceso = match variables_motor(st, c.solucion_id, json!({ "op": "listar" })).await {
                     Ok(Json(v)) => v["nombres"].as_array().map(|a| a.iter().any(|n| n == "PROBADOR_CLAVE")).unwrap_or(false),
                     Err(_) => false,
@@ -882,7 +895,8 @@ async fn escribir(st: &AppState, nombre: &str, a: &Value, c: &CtxHerr<'_>) -> St
                 format!("Prueba lanzada; tarda varios minutos. Consulta el veredicto con resultado_probador.{}", if acceso { "" } else { " AVISO: no hay usuario de prueba guardado, así que si la demo pide ingreso el probador no pasará de esa pantalla. La persona lo guarda en la ventana «Probar» de la tarjeta de validar." })
             }
             Err(e) => format!("Error: {e}"),
-        },
+            }
+        }
         "resultado_probador" => {
             let r = resultado_probador(st, c.solucion_id).await;
             avisar_prueba(st, c, &r).await;
