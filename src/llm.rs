@@ -66,6 +66,14 @@ pub async fn call_open_code_messages(
     let mut todos = vec![json!({ "role": "system", "content": system })];
     todos.extend(mensajes.iter().cloned());
 
+    // Si el modelo principal devuelve vacío en todos los intentos, se prueba el de respaldo.
+    let respaldo = std::env::var("OPENCODE_FALLBACK_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| "qwen3.8-max".to_string());
+    let mut modelos = vec![st.cfg.opencode_model.clone()];
+    if respaldo != modelos[0] {
+        modelos.push(respaldo);
+    }
+    let mut ultimo_vacio = false;
+    for modelo in &modelos {
     let mut tope = max_tokens;
     for intento in 1..=MAX_INTENTOS {
         let res = st
@@ -75,7 +83,7 @@ pub async fn call_open_code_messages(
             .header("x-opencode-session", session)
             .timeout(Duration::from_secs(timeout_s))
             .json(&json!({
-                "model": st.cfg.opencode_model,
+                "model": modelo,
                 "messages": todos,
                 "max_tokens": tope,
             }))
@@ -119,9 +127,14 @@ pub async fn call_open_code_messages(
                 tope = tope.saturating_mul(2).min(max_tokens.max(32_000));
                 continue;
             }
-            return Err("El modelo devolvió una respuesta vacía.".into());
+            ultimo_vacio = true;
+            break;
         }
         return Ok(contenido);
+    }
+    }
+    if ultimo_vacio {
+        return Err("El modelo devolvió una respuesta vacía.".into());
     }
     Err("No se pudo obtener respuesta del modelo.".into())
 }
