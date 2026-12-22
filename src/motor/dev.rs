@@ -1687,7 +1687,7 @@ async fn verificar_demo(st: &AppState, sol: &str, sid: &str, cambio: &str) -> R<
         .as_array()
         .map(|a| a.iter().map(|h| { let mut h = h.clone(); if let Some(o) = h.as_object_mut() { o.remove("foto"); } h }).collect())
         .unwrap_or_default();
-    let graves = hs.iter().filter(|h| h["gravedad"].as_str() == Some("alta")).count();
+    let graves = hs.iter().filter(|h| h["gravedad"].as_str() == Some("alta") && !h["problema"].as_str().unwrap_or("").trim_start().to_uppercase().starts_with("NO VERIFICADO")).count();
     Ok(json!({ "resumen": inf["resumen"], "hallazgos": hs, "graves": graves }))
 }
 

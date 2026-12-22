@@ -89,7 +89,7 @@ pub async fn probar_directo(st: &AppState, sol: &str, base: &str) -> Result<Valu
 /// Verifica un cambio recién publicado: comprueba primero lo que se dijo que cambió y luego revisa lo básico (menos turnos).
 pub async fn probar_cambio(st: &AppState, sol: &str, base: &str, cambio: &str) -> Result<Value, String> {
     let spec = crate::routes::soluciones_ia::spec_demo(st, sol).await.unwrap_or_default();
-    let foco = format!("\n\nCAMBIO QUE SE ACABA DE PUBLICAR (compruébalo PRIMERO y con prioridad): {cambio}\nSi eso no se ve o no funciona como se describe, repórtalo como hallazgo de gravedad alta. Luego revisa rápido que lo demás siga funcionando (si algo básico se rompió, también es alta).");
+    let foco = format!("\n\nCAMBIO QUE SE ACABA DE PUBLICAR (compruébalo PRIMERO y con prioridad): {cambio}\nSi eso no se ve o no funciona como se describe, repórtalo como hallazgo de gravedad alta. Si NO llegaste a comprobarlo (te faltaron turnos o no pudiste llegar a esa pantalla), no lo reportes como alta: ponlo con gravedad baja y empieza el problema con «NO VERIFICADO:». Luego revisa rápido que lo demás siga funcionando (si algo básico se rompió, también es alta).");
     tokio::time::timeout(Duration::from_secs(540), probar(st, sol, 0, &spec, base, &foco, 8)).await.map_err(|_| "La verificación tardó demasiado y se detuvo.".to_string())?
 }
 
