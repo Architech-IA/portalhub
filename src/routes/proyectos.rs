@@ -1740,6 +1740,7 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
         let mut uso = llm::Uso::default();
         let (mut salida, mut cortada, mut reintento_length) = (String::new(), false, false);
         let mut cortes_dev = 0u8;
+        let mut continuaciones = 0u8;
         let mut ronda = 0usize;
         let mut tope = false;
         loop {
@@ -1761,6 +1762,12 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
             }
             if es_dev && ronda > 8 {
                 podar_resultados(&mut conversacion, 30);
+            }
+            // «Validar la demo» no termina al llegar al tope de rondas: sigue sola, hasta 2 veces más.
+            if valida && ronda >= max_rondas && continuaciones < 2 && restante >= 5 * 60_000 && !reintento_length && !tope {
+                continuaciones += 1;
+                ronda = 0;
+                conversacion.push(json!({ "role": "user", "content": "Llegaste al tope de rondas de esta respuesta, pero la validación no ha terminado. Sigue el ciclo desde donde ibas, sin repetir lo ya hecho y sin pedir permiso: solo paras para preguntar en los tres casos de tus instrucciones." }));
             }
             let sin_herr = ronda >= max_rondas || restante < 60_000 || reintento_length || tope;
             if !es_dev && fase_sesion.is_some() && puede_escribir && ronda > 0 && ronda + 2 == max_rondas {
