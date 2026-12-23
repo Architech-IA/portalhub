@@ -12,7 +12,7 @@ use crate::{
 };
 
 const SCRIPT: &str = "/root/pw/probador.js";
-const TURNOS: usize = 14;
+const TURNOS: usize = 20;
 
 async fn guardar(st: &AppState, sol: &str, estado: &str, vuelta: i64, informe: &Value) {
     let r = exec(
@@ -29,15 +29,20 @@ async fn guardar(st: &AppState, sol: &str, estado: &str, vuelta: i64, informe: &
 
 /// Valida y lanza la prueba en segundo plano.
 pub async fn lanzar(st: &AppState, sol: &str) -> Result<(), String> {
-    lanzar_en(st, sol, false).await
+    lanzar_en(st, sol, false, "").await
 }
 
 /// Igual que `lanzar`, pero prueba la DEMO desplegada (puerto `demoPort`); si la demo no está en línea, cae al despliegue del proyecto.
-pub async fn lanzar_demo(st: &AppState, sol: &str) -> Result<(), String> {
-    lanzar_en(st, sol, true).await
+pub async fn lanzar_demo(st: &AppState, sol: &str, foco: &str) -> Result<(), String> {
+    lanzar_en(st, sol, true, foco).await
 }
 
-async fn lanzar_en(st: &AppState, sol: &str, demo: bool) -> Result<(), String> {
+async fn lanzar_en(st: &AppState, sol: &str, demo: bool, foco: &str) -> Result<(), String> {
+    // Tramo de la demo a recorrer en esta prueba (opcional): así varias pruebas cubren pantallas distintas.
+    let foco = {
+        let f: String = foco.trim().chars().take(600).collect();
+        if f.is_empty() { String::new() } else { format!("\n\nTRAMO DE ESTA PRUEBA (recórrelo con prioridad y a fondo; las demás pantallas solo si sobra tiempo): {f}") }
+    };
     let spec = crate::routes::soluciones_ia::spec_demo(st, sol).await.ok_or("Este proyecto no tiene spec de la demo.")?;
     let f = fetch_json_opt(&st.pool, r#"SELECT jsonb_build_object('puerto', CASE WHEN $2::bool AND "demoStatus"='LIVE' THEN "demoPort" ELSE "deployPort" END, 'estado', CASE WHEN $2::bool AND "demoStatus"='LIVE' THEN "demoStatus" ELSE "deployStatus" END) FROM "Solucion" WHERE id = $1"#, &[B::T(sol.into()), B::Bo(demo)])
         .await
@@ -66,7 +71,7 @@ async fn lanzar_en(st: &AppState, sol: &str, demo: bool) -> Result<(), String> {
     guardar(st, sol, "probando", vuelta, &json!({ "progreso": "Abriendo la demo…" })).await;
     let (st, sol) = (st.clone(), sol.to_string());
     tokio::spawn(async move {
-        let r = tokio::time::timeout(Duration::from_secs(900), probar(&st, &sol, vuelta, &spec, &format!("http://127.0.0.1:{puerto}"), "", TURNOS)).await;
+        let r = tokio::time::timeout(Duration::from_secs(1200), probar(&st, &sol, vuelta, &spec, &format!("http://127.0.0.1:{puerto}"), &foco, TURNOS)).await;
         let fin = match r {
             Ok(Ok(i)) => {
                 let estado = if i["hallazgos"].as_array().map(|a| a.is_empty()).unwrap_or(true) { "aprobada" } else { "con_fallos" };

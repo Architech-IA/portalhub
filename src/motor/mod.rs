@@ -464,7 +464,7 @@ fn corto500(e: String) -> String {
 }
 
 async fn probador(State(st): State<AppState>, Json(b): Json<Value>) -> Response {
-    match probador_visual::lanzar_demo(&st, b["solucionId"].as_str().unwrap_or("")).await {
+    match probador_visual::lanzar_demo(&st, b["solucionId"].as_str().unwrap_or(""), b["foco"].as_str().unwrap_or("")).await {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(e) => json_err(StatusCode::BAD_REQUEST, corto500(e)),
     }
