@@ -13,7 +13,7 @@ use axum::{
 use regex::Regex;
 use serde_json::{json, Value};
 
-use super::{corta, etiqueta_autor, extraer_json, hoy_5, mensajes_listos, usuario, Msg};
+use super::{corta, etiqueta_autor, extraer_json, fecha_5, hoy_5, mensajes_listos, usuario, Msg};
 use crate::{
     error::{ApiError, ApiResult},
     llm,
@@ -123,8 +123,17 @@ fn deshacer(contenido: &str, ops: &[Value]) -> (String, usize) {
     (l.join("\n"), n)
 }
 
+/// Fecha del mensaje de donde sale la cita (primero los de personas): lo decidido en octubre lleva fecha de octubre aunque se lea hoy.
+fn fecha_de(msgs: &[&Msg], evidencia: &str) -> String {
+    let ev = norma(evidencia);
+    let ev = ev.trim_end_matches(['.', '…', ' ']);
+    let dice = |m: &&&Msg| !ev.is_empty() && norma(&m.contenido.replace('\n', " ")).contains(ev);
+    let m = msgs.iter().filter(|m| m.rol == "user").find(dice).or_else(|| msgs.iter().find(dice)).or(msgs.last());
+    m.map(|m| fecha_5(&m.creado)).filter(|f| f.len() == 10).unwrap_or_else(hoy_5)
+}
+
 /// Convierte la respuesta de la IA en líneas listas para aplicar, ya clasificadas. `vetadas`: lo que una persona rechazó o deshizo.
-fn preparar(salida: &Value, material: &str, memoria: &str, vetadas: &[String], fecha: &str, privada: bool) -> Vec<Value> {
+fn preparar(salida: &Value, material: &str, memoria: &str, vetadas: &[String], fecha: &dyn Fn(&str) -> String, privada: bool) -> Vec<Value> {
     let (material, lineas) = (norma(&material.replace('\n', " ")), memoria.lines().map(String::from).collect::<Vec<_>>());
     let mut out: Vec<Value> = vec![];
     for x in salida["lineas"].as_array().cloned().unwrap_or_default().iter().take(12) {
@@ -147,7 +156,7 @@ fn preparar(salida: &Value, material: &str, memoria: &str, vetadas: &[String], f
         } else {
             None
         };
-        let linea = if seccion == "Glosario" { format!("- {txt}") } else { format!("- {fecha} · {txt}") };
+        let linea = if seccion == "Glosario" { format!("- {txt}") } else { format!("- {} · {txt}", fecha(&evidencia)) };
         out.push(json!({ "seccion": seccion, "agregar": linea, "reemplaza": reemplaza, "evidencia": corta(&evidencia, 300), "porAprobar": motivo }));
     }
     out
@@ -202,7 +211,7 @@ pub(super) async fn vigente(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: 
 }
 
 /// Le pregunta a la IA qué deja este material. No escribe nada.
-async fn extraer(st: &AppState, id: &str, fuente: &str, material: &str, privada: bool) -> Result<Vec<Value>, String> {
+async fn extraer(st: &AppState, id: &str, fuente: &str, material: &str, fecha: &(dyn Fn(&str) -> String + Sync), privada: bool) -> Result<Vec<Value>, String> {
     let e = |e: sqlx::Error| e.to_string();
     let nombre = fetch_text_opt(&st.pool, r#"SELECT nombre FROM "Solucion" WHERE id = $1"#, &[B::T(id.into())]).await.map_err(e)?.unwrap_or_default();
     let memoria = fetch_text_opt(&st.pool, r#"SELECT contenido FROM "ProyectoMemoria" WHERE "solucionId" = $1"#, &[B::T(id.into())]).await.map_err(e)?.unwrap_or_default();
@@ -224,7 +233,7 @@ async fn extraer(st: &AppState, id: &str, fuente: &str, material: &str, privada:
     );
     let salida = llm::call_open_code(st, SYS, &prompt, &format!("proyecto-memoria-{id}"), 3500, 140).await?;
     let j = extraer_json(&salida).filter(|j| j["lineas"].is_array()).ok_or("la IA no devolvió el formato esperado")?;
-    Ok(preparar(&j, material, &memoria, &vetadas, &hoy_5(), privada))
+    Ok(preparar(&j, material, &memoria, &vetadas, fecha, privada))
 }
 
 /// Escribe lo seguro, deja por aprobar lo demás y avisa.
@@ -277,7 +286,8 @@ pub(super) async fn desde_sesion(st: &AppState, sid: &str) -> Result<(), String>
         let (sol, desde) = (s["sol"].as_str().unwrap_or("").to_string(), s["h"].as_i64().unwrap_or(0));
         let Some((texto, hasta)) = tramo(&msgs, desde) else { return Ok(()) };
         let fuente = format!("sesión «{}»", corta(s["t"].as_str().unwrap_or(""), 80));
-        let lineas = if msgs.iter().any(|m| m.orden > desde && m.orden <= hasta && m.rol == "user") { extraer(st, &sol, &fuente, &texto, s["p"] == true).await? } else { vec![] };
+        let leidos: Vec<&Msg> = msgs.iter().filter(|m| m.orden > desde && m.orden <= hasta).collect();
+        let lineas = if leidos.iter().any(|m| m.rol == "user") { extraer(st, &sol, &fuente, &texto, &|ev| fecha_de(&leidos, ev), s["p"] == true).await? } else { vec![] };
         if mover(st, sid, desde, hasta).await.map_err(e)? == 0 {
             return Ok(());
         }
@@ -295,7 +305,7 @@ async fn desde_documento(st: &AppState, id: &str, clave: &str) -> Result<(), Str
     let antes = fetch_text_opt(&st.pool, r#"SELECT contenido FROM "MemoriaFuente" WHERE "solucionId" = $1 AND clave = $2"#, &[B::T(id.into()), B::T(clave.into())]).await.map_err(e)?;
     let fuente = format!("cambio en «{nombre}»");
     let lineas = match antes.as_deref().and_then(|a| diferencia(a, &ahora)) {
-        Some(d) => extraer(st, id, &fuente, &d, false).await?,
+        Some(d) => extraer(st, id, &fuente, &d, &|_| hoy_5(), false).await?,
         None => vec![],
     };
     guardar(st, id, &fuente, None, lineas).await?;
@@ -433,16 +443,16 @@ mod tests {
             { "seccion": "Decisiones", "agregar": "El logo es verde oscuro", "tipo": "NORMAL", "evidencia": "usar el logo verde" },
             { "seccion": "Decisiones", "agregar": "Algo ya rechazado", "tipo": "NORMAL", "evidencia": "logo azul" },
         ] });
-        let r = preparar(&j, material, MEM, &["- 2025-01-01 · algo ya rechazado".into()], "2026-12-26", false);
+        let r = preparar(&j, material, MEM, &["- 2025-01-01 · algo ya rechazado".into()], &|_| "2026-12-26".into(), false);
         assert_eq!(r.len(), 4);
         assert!(r[0]["porAprobar"].is_null() && r[0]["agregar"] == "- 2026-12-26 · El logo es azul");
         assert!(r[1..].iter().all(|o| o["porAprobar"].is_string()));
-        assert!(preparar(&j, material, MEM, &[], "2026-12-26", true).iter().all(|o| o["porAprobar"].is_string()), "sesión privada");
+        assert!(preparar(&j, material, MEM, &[], &|_| "2026-12-26".into(), true).iter().all(|o| o["porAprobar"].is_string()), "sesión privada");
     }
 
     #[test]
     fn el_tramo_siempre_avanza_y_no_pierde_mensajes() {
-        let m = |orden: i64, n: usize| Msg { orden, rol: "user".into(), contenido: "a".repeat(n), autor: None };
+        let m = |orden: i64, n: usize| Msg { orden, rol: "user".into(), contenido: "a".repeat(n), autor: None, creado: String::new() };
         let msgs: Vec<Msg> = (1..=8).map(|i| m(i, 4900)).collect();
         let (mut desde, mut vistos) = (0, 0);
         while let Some((_, h)) = tramo(&msgs, desde) {
@@ -451,6 +461,14 @@ mod tests {
             desde = h;
         }
         assert_eq!(vistos, 8);
+    }
+
+    #[test]
+    fn cada_linea_lleva_la_fecha_de_su_mensaje() {
+        let m = |rol: &str, c: &str, f: &str| Msg { orden: 1, rol: rol.into(), contenido: c.into(), autor: None, creado: f.into() };
+        let (a, b, c) = (m("assistant", "Propongo usar **azul**", "2026-10-20T15:00:00.000Z"), m("user", "Vale, usar azul.", "2026-10-22T03:00:00.000Z"), m("user", "gracias", "2026-12-01T15:00:00.000Z"));
+        assert_eq!(fecha_de(&[&a, &b, &c], "usar azul."), "2026-10-21", "la de la persona, en hora de Colombia");
+        assert_eq!(fecha_de(&[&a, &b, &c], "no aparece"), "2026-12-01");
     }
 
     #[test]

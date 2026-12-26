@@ -1606,12 +1606,13 @@ struct Msg {
     rol: String,
     contenido: String,
     autor: Option<String>,
+    creado: String,
 }
 
 async fn mensajes_listos(st: &AppState, sesion_id: &str) -> Result<Vec<Msg>, sqlx::Error> {
     let r = fetch_json(
         &st.pool,
-        r#"SELECT COALESCE(jsonb_agg(jsonb_build_object('orden', orden, 'rol', rol, 'c', contenido, 'a', "autorNombre") ORDER BY orden), '[]'::jsonb)
+        r#"SELECT COALESCE(jsonb_agg(jsonb_build_object('orden', orden, 'rol', rol, 'c', contenido, 'a', "autorNombre", 'f', "createdAt") ORDER BY orden), '[]'::jsonb)
            FROM "ProyectoMensaje" WHERE "sesionId" = $1 AND estado = 'LISTO' AND rol IN ('user', 'assistant')"#,
         &[B::T(sesion_id.into())],
     )
@@ -1620,7 +1621,7 @@ async fn mensajes_listos(st: &AppState, sesion_id: &str) -> Result<Vec<Msg>, sql
         .cloned()
         .unwrap_or_default()
         .iter()
-        .map(|m| Msg { orden: m["orden"].as_i64().unwrap_or(0), rol: m["rol"].as_str().unwrap_or("").into(), contenido: m["c"].as_str().unwrap_or("").into(), autor: m["a"].as_str().map(String::from) })
+        .map(|m| Msg { orden: m["orden"].as_i64().unwrap_or(0), rol: m["rol"].as_str().unwrap_or("").into(), contenido: m["c"].as_str().unwrap_or("").into(), autor: m["a"].as_str().map(String::from), creado: m["f"].as_str().unwrap_or("").into() })
         .collect())
 }
 
