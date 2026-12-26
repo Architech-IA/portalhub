@@ -528,7 +528,7 @@
       ]
     },
     {
-      "clave": "propuesta",
+      "clave": "propuesta", "sinFuentes": ["prd"],
       "numero": 5,
       "bloque": "PREVENTA",
       "nombre": "Propuesta",
@@ -542,7 +542,7 @@
           "area": "Sales & Presales",
           "backlogType": "DOCUMENTACION",
           "prioridad": "HIGH",
-          "descripcion": "Estimación por requisito, riesgos principales, supuestos y rango de costo, apoyada en el acta, los requisitos y la demo.",
+          "descripcion": "Estimación por cada parte del alcance, riesgos principales, supuestos y rango de costo, apoyada en el acta y en la demo.",
           "entregable": "estimacion"
         },
         {
@@ -555,21 +555,13 @@
           "descripcion": "Completar los datos de la ficha que faltan antes de emitir la propuesta: razón social, NIT, representante y contactos.",
           "entregable": "ficha_cliente_completa"
         },
-        {
-          "clave": "borrador_propuesta",
-          "titulo": "Preparar, revisar y enviar la propuesta comercial",
-          "tipo": "AGENTE",
-          "area": "Sales & Presales",
-          "backlogType": "DOCUMENTACION",
-          "prioridad": "HIGH",
-          "descripcion": "Redactar el borrador de la propuesta, revisarlo internamente y enviarlo al cliente desde el módulo de propuestas.",
-          "entregable": "propuesta_enviada"
-        }
+        {"clave": "borrador_propuesta", "titulo": "Preparar y revisar la propuesta comercial", "tipo": "AGENTE", "area": "Sales & Presales", "backlogType": "DOCUMENTACION", "prioridad": "HIGH", "descripcion": "Redactar la propuesta comercial en el portal, o importar la que ya existe (Word, PDF o PowerPoint), y dejarla revisada por una persona: alcance, cronograma, precio y condiciones.", "entregable": "propuesta_comercial"},
+        {"clave": "enviar_propuesta", "titulo": "Enviar la propuesta al cliente", "tipo": "HUMANA", "area": "Sales & Presales", "backlogType": "TASK", "prioridad": "HIGH", "descripcion": "Enviar al cliente la versión aprobada por dirección y registrar el envío.", "entregable": "propuesta_enviada"}
       ],
       "entregables": [
         "Estimación de esfuerzo y costo",
         "Ficha del cliente completa",
-        "Propuesta enviada al cliente"
+        "Propuesta comercial", "Propuesta enviada al cliente"
       ],
       "puerta": {
         "tipo": "NORMAL",
@@ -597,15 +589,11 @@
           "clave": "armar_propuesta",
           "titulo": "Armar la propuesta",
           "tipo": "PLANIFICACION",
-          "objetivo": "Convertir lo acordado en una oferta con alcance, estimación, precio y cronograma.",
-          "artefactos": [
-            "prd",
-            "plan-ejec",
-            "cronograma"
-          ],
+          "objetivo": "Convertir lo acordado en el acta y lo mostrado en la demo en una oferta con alcance, estimación, precio y cronograma.",
+          "artefactos": ["cronograma"],
           "resultado": "Estimación de esfuerzo, precio y un cronograma tentativo listos para la propuesta.",
           "cierre": [
-            "El alcance de la propuesta coincide con el PRD",
+            "El alcance de la propuesta coincide con lo acordado en el acta y lo mostrado en la demo",
             "Hay estimación de esfuerzo y precio",
             "Hay un cronograma tentativo con hitos"
           ]
@@ -630,6 +618,7 @@
             "tipo": "ficha_cliente"
           }
         },
+        {"clave": "propuesta_comercial", "titulo": "Propuesta comercial", "formato": "doc", "verifica": {"tipo": "documento_fase"}, "ayuda": "Escribe la propuesta en el portal, impórtala desde un archivo (Word, PDF o PowerPoint) o pídele un borrador a la IA. Incluye alcance, lo que no se incluye, cronograma, precio, forma de pago y condiciones."},
         {
           "clave": "propuesta_enviada",
           "titulo": "Propuesta enviada al cliente",

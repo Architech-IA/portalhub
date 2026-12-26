@@ -862,7 +862,7 @@ async fn construir_contexto(st: &AppState, solucion_id: &str, sesion: Option<&Va
         if let Some(p) = &pos {
             if !def.obligatoria && !p.disponible(def.clave) {
                 let mut f = base("fuera_de_fase");
-                f["nota"] = json!(format!("nace en una fase posterior a «{}»; todavía no existe en este punto del proceso", p.nombre));
+                f["nota"] = json!(if p.excluye(def.clave) { format!("la fase «{}» no trabaja con esta fuente", p.nombre) } else { format!("nace en una fase posterior a «{}»; todavía no existe en este punto del proceso", p.nombre) });
                 fuentes.push(f);
                 continue;
             }
@@ -1036,6 +1036,12 @@ struct CtxHerr<'a> {
     puede_escribir: bool,
     /// Sesión de DESARROLLO: tiene las herramientas dev_* (espacio de trabajo y ejecución).
     desarrollo: bool,
+}
+
+/// ¿La fase de esta sesión deja fuera ese documento? (`sinFuentes` de la plantilla)
+async fn fuera_de_la_fase(st: &AppState, c: &CtxHerr<'_>, nombre: &str) -> bool {
+    let Some(fase) = c.fase.filter(|_| nombre == "prd") else { return false };
+    super::fases::posicion(st, c.solucion_id, Some(fase)).await.map(|p| p.excluye(nombre)).unwrap_or(false)
 }
 
 async fn documento_texto(st: &AppState, solucion_id: &str, nombre: &str) -> Result<Option<String>, sqlx::Error> {
@@ -1262,6 +1268,7 @@ async fn ejecutar_herramienta(st: &AppState, nombre: &str, args_json: &str, c: &
                     )
                 }
             }
+            "leer_documento" if fuera_de_la_fase(st, c, &txt("nombre")).await => "Esta fase no trabaja con ese documento: apóyate en los documentos de la fase y de las anteriores.".into(),
             "leer_documento" => match documento_texto(st, c.solucion_id, &txt("nombre")).await? {
                 None => "Error: el proyecto ya no existe.".into(),
                 Some(t) if t == "\u{0}desconocido" => "Error: documento desconocido.".into(),
@@ -1276,6 +1283,9 @@ async fn ejecutar_herramienta(st: &AppState, nombre: &str, args_json: &str, c: &
                 }
                 let mut out: Vec<String> = vec![];
                 for nom in ["prd", "diseno_tecnico", "plan_ejecucion", "cronograma", "plan_trabajo", "memoria"] {
+                    if fuera_de_la_fase(st, c, nom).await {
+                        continue;
+                    }
                     let Some(texto) = documento_texto(st, c.solucion_id, nom).await? else { return Ok("Error: el proyecto ya no existe.".into()) };
                     let chars: Vec<char> = texto.chars().collect();
                     let bajo: Vec<char> = texto.to_lowercase().chars().collect();

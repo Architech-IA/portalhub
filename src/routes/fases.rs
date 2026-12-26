@@ -1387,6 +1387,8 @@ pub(crate) struct Posicion {
     idx: usize,
     produce: Value,
     def: Value,
+    /// Fuentes con las que esta fase no trabaja aunque ya tengan texto (p. ej. la propuesta no se apoya en el PRD: el PRD sale de ella).
+    sin: Vec<String>,
     /// Estados del lead (NEW, CONTACTED…) de las fases hasta esta, incluida.
     lead: Vec<String>,
     /// Estado del lead de la fase actual (vacío si no tiene).
@@ -1399,13 +1401,31 @@ impl Posicion {
         self.lead.iter().any(|e| e == estado)
     }
 
+    /// ¿La plantilla dice que esta fase no trabaja con esa fuente?
+    pub fn excluye(&self, fuente: &str) -> bool {
+        self.sin.iter().any(|s| s == fuente)
+    }
+
     /// ¿El artefacto ya existe en esta fase? Sin entrada en `produce` se considera de todas las fases.
     pub fn disponible(&self, fuente: &str) -> bool {
+        if self.excluye(fuente) {
+            return false;
+        }
         match self.produce[fuente].as_str() {
             Some(c) => indice(&self.def, c).map(|i| i <= self.idx).unwrap_or(true),
             None => true,
         }
     }
+}
+
+/// Fuentes que la plantilla de fábrica deja fuera de una fase (`sinFuentes`).
+fn fuentes_excluidas(codigo: &str, fase: &str) -> Vec<String> {
+    let crudo = if codigo == "INICIATIVA_INTERNA" { PLANTILLA_INTERNA_JSON } else { PLANTILLA_JSON };
+    let p: Value = serde_json::from_str(crudo).unwrap_or(Value::Null);
+    indice(&p, fase)
+        .and_then(|i| lista(&p)[i]["sinFuentes"].as_array().cloned())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .unwrap_or_default()
 }
 
 /// `fase` = la de la sesión o documento; si no se da, la actual del proyecto.
@@ -1414,6 +1434,8 @@ pub(crate) async fn posicion(st: &AppState, id: &str, fase: Option<&str>) -> Opt
     let def = est["definicion"].clone();
     let clave = fase.map(String::from).or_else(|| est["faseActual"].as_str().map(String::from))?;
     let idx = indice(&def, &clave)?;
+    // Solo para lo que se hace dentro de la fase: una sesión libre del proyecto sigue viendo todo lo que existe
+    let sin = if fase.is_some() { fuentes_excluidas(def["codigo"].as_str().unwrap_or(""), &clave) } else { vec![] };
     let produce = if def["produce"].is_object() {
         def["produce"].clone()
     } else {
@@ -1430,7 +1452,7 @@ pub(crate) async fn posicion(st: &AppState, id: &str, fase: Option<&str>) -> Opt
     let nombre = fases[idx]["nombre"].as_str().unwrap_or("").to_string();
     let lead_actual = fases[idx]["leadStatus"].as_str().unwrap_or("").to_string();
     let total = fases.len();
-    Some(Posicion { nombre, numero: idx + 1, total, posteriores, idx, produce, def, lead, lead_actual })
+    Some(Posicion { nombre, numero: idx + 1, total, posteriores, idx, produce, def, sin, lead, lead_actual })
 }
 
 pub(crate) async fn resumen_motor(st: &AppState, id: &str) -> Option<String> {
@@ -1683,6 +1705,16 @@ mod tests {
         assert_eq!(lista(&BASE).len(), 14);
         assert_eq!(lista(&BASE).iter().filter(|f| f["bloque"] == "PREVENTA").count(), 6);
         assert_eq!(indice(&BASE, FASE_ARRANQUE), Some(6));
+    }
+
+    /// La propuesta se arma con el acta, la demo, la estimación y la ficha: el PRD nace después, a partir de ella.
+    #[test]
+    fn la_propuesta_no_depende_del_prd() {
+        assert_eq!(fuentes_excluidas("PROYECTO_COMPLETO", "propuesta"), vec!["prd".to_string()]);
+        assert!(fuentes_excluidas("PROYECTO_COMPLETO", "arranque").is_empty());
+        let mut f = lista(&BASE)[indice(&BASE, "propuesta").unwrap()].clone();
+        f.as_object_mut().unwrap().remove("sinFuentes");
+        assert!(!f.to_string().to_lowercase().contains("prd"));
     }
 
     /// Cada actividad produce un entregable y cada entregable lo produce una sola actividad (en las dos plantillas de fábrica).
