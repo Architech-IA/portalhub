@@ -1367,6 +1367,7 @@ dependencies = [
  "bcrypt",
  "futures-util",
  "hkdf",
+ "hmac",
  "pdf-extract",
  "rand 0.8.8",
  "regex",
