@@ -74,15 +74,40 @@ async fn lanzar_en(st: &AppState, sol: &str, demo: bool, foco: &str) -> Result<(
         let r = tokio::time::timeout(Duration::from_secs(1200), probar(&st, &sol, vuelta, &spec, &format!("http://127.0.0.1:{puerto}"), &foco, TURNOS)).await;
         let fin = match r {
             Ok(Ok(i)) => {
-                let estado = if i["hallazgos"].as_array().map(|a| a.is_empty()).unwrap_or(true) { "aprobada" } else { "con_fallos" };
+                let estado = if hay_bloqueantes(&i) { "con_fallos" } else { "aprobada" };
                 (estado, i)
             }
             Ok(Err(e)) => ("error", json!({ "error": e })),
             Err(_) => ("error", json!({ "error": "La prueba tardó demasiado y se detuvo." })),
         };
         guardar(&st, &sol, fin.0, vuelta, &fin.1).await;
+        limpiar_datos_de_prueba(&sol, &format!("http://127.0.0.1:{puerto}")).await;
     });
     Ok(())
+}
+
+/// Criterio de aprobación fijo: solo bloquean los hallazgos de gravedad alta que sí se comprobaron.
+/// Los de gravedad media o baja, y los «NO VERIFICADO», quedan como pendientes y no impiden aprobar.
+pub fn hay_bloqueantes(informe: &Value) -> bool {
+    informe["hallazgos"].as_array().map(|a| a.iter().any(|h| {
+        h["gravedad"].as_str() == Some("alta") && !h["problema"].as_str().unwrap_or("").trim_start().to_uppercase().starts_with("NO VERIFICADO")
+    })).unwrap_or(false)
+}
+
+/// Después de cada prueba o verificación, deja la demo en su estado inicial para que los clientes y cotizaciones
+/// que creó el probador no generen falsos hallazgos en la ronda siguiente. Entra con el usuario de prueba (que es
+/// administrador) y usa el botón «Reiniciar demo» de la propia demo. Si algo falla, no pasa nada: solo queda sin limpiar.
+pub async fn limpiar_datos_de_prueba(sol: &str, base: &str) {
+    let Some((u, c)) = super::dev::credencial_probador(sol) else { return };
+    let cli = match reqwest::Client::builder().timeout(Duration::from_secs(30)).build() { Ok(x) => x, Err(_) => return };
+    let r = match cli.post(format!("{base}/api/auth/login")).json(&json!({ "usuario": u, "clave": c })).send().await { Ok(r) if r.status().is_success() => r, _ => return };
+    let cookie: Vec<String> = r.headers().get_all("set-cookie").iter().filter_map(|v| v.to_str().ok()).filter_map(|v| v.split(';').next()).map(String::from).collect();
+    if cookie.is_empty() { return; }
+    match cli.post(format!("{base}/api/demo/reiniciar")).header("cookie", cookie.join("; ")).header("content-type", "application/json").body("{}").send().await {
+        Ok(r) if r.status().is_success() => tracing::info!("demo de {sol} reiniciada tras la prueba"),
+        Ok(r) => tracing::info!("no se pudo reiniciar la demo de {sol}: {}", r.status()),
+        Err(e) => tracing::info!("no se pudo reiniciar la demo de {sol}: {e}"),
+    }
 }
 
 /// Prueba una demo ya levantada en `base` (p. ej. un entorno de pruebas) y devuelve el informe, sin tocar el estado guardado de la demo real.
@@ -95,7 +120,9 @@ pub async fn probar_directo(st: &AppState, sol: &str, base: &str) -> Result<Valu
 pub async fn probar_cambio(st: &AppState, sol: &str, base: &str, cambio: &str) -> Result<Value, String> {
     let spec = crate::routes::soluciones_ia::spec_demo(st, sol).await.unwrap_or_default();
     let foco = format!("\n\nCAMBIO QUE SE ACABA DE PUBLICAR (compruébalo PRIMERO y con prioridad): {cambio}\nSi eso no se ve o no funciona como se describe, repórtalo como hallazgo de gravedad alta. Si NO llegaste a comprobarlo (te faltaron turnos o no pudiste llegar a esa pantalla), no lo reportes como alta: ponlo con gravedad baja y empieza el problema con «NO VERIFICADO:». Luego revisa rápido que lo demás siga funcionando (si algo básico se rompió, también es alta).");
-    tokio::time::timeout(Duration::from_secs(540), probar(st, sol, 0, &spec, base, &foco, 8)).await.map_err(|_| "La verificación tardó demasiado y se detuvo.".to_string())?
+    let r = tokio::time::timeout(Duration::from_secs(540), probar(st, sol, 0, &spec, base, &foco, 8)).await.map_err(|_| "La verificación tardó demasiado y se detuvo.".to_string())?;
+    limpiar_datos_de_prueba(sol, base).await;
+    r
 }
 
 async fn probar(st: &AppState, sol: &str, vuelta: i64, spec: &str, base: &str, foco: &str, turnos: usize) -> Result<Value, String> {
@@ -193,4 +220,18 @@ ESPECIFICACIÓN DE LA DEMO:
         historia.push(json!({ "role": "assistant", "content": r.to_string() }));
     }
     Err("El probador usó todos sus turnos sin entregar un informe.".into())
+}
+
+#[cfg(test)]
+mod pruebas_criterio {
+    use super::hay_bloqueantes;
+    use serde_json::json;
+
+    #[test]
+    fn solo_bloquea_lo_alto_comprobado() {
+        assert!(!hay_bloqueantes(&json!({ "hallazgos": [] })));
+        assert!(!hay_bloqueantes(&json!({ "hallazgos": [{ "gravedad": "media", "problema": "x" }, { "gravedad": "baja", "problema": "y" }] })));
+        assert!(!hay_bloqueantes(&json!({ "hallazgos": [{ "gravedad": "alta", "problema": "  no verificado: el cierre por Escape" }] })));
+        assert!(hay_bloqueantes(&json!({ "hallazgos": [{ "gravedad": "baja", "problema": "a" }, { "gravedad": "alta", "problema": "El menú no cierra" }] })));
+    }
 }

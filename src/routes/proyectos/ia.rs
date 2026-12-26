@@ -879,7 +879,7 @@ async fn escribir(st: &AppState, nombre: &str, a: &Value, c: &CtxHerr<'_>) -> St
                 Err(_) => "Error: no se pudo dejar el criterio pendiente.".into(),
             }
         }
-        "probar_demo" if pruebas_de(c.sesion_id, 0) >= 3 => "Error: ya van 3 pruebas en esta sesión. No pruebes más: resume a la persona lo que sigue fallando y pregúntale cómo seguir.".into(),
+        "probar_demo" if pruebas_de(c.sesion_id, 0) >= 3 => "Error: ya van 3 pruebas en esta sesión. No pruebes más: resume a la persona lo que sigue fallando, separando lo grave de lo menor, y pregúntale qué decide: cerrar la actividad con los pendientes anotados, o autorizar otra ronda en una sesión nueva.".into(),
         "probar_demo" => {
             let previo_con_error = fetch_text_opt(&st.pool, r#"SELECT estado FROM "ProbadorVisual" WHERE "solucionId" = $1"#, &[B::T(c.solucion_id.into())]).await.ok().flatten().as_deref() == Some("error");
             match crate::routes::motor::llamar_t(st, "/api/probador", json!({ "solucionId": c.solucion_id, "foco": a["foco"].as_str().unwrap_or("") }), 30).await {
