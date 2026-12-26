@@ -331,8 +331,27 @@ server {
 }
 "#;
 
+/// Demos cuyo cliente entra directo al inicio de sesión de la propia aplicación, sin la puerta del portal. Lista cerrada,
+/// comparación exacta: solo van aquí demos que exigen su propia sesión en todas las rutas con datos.
+const DEMOS_SIN_PUERTA: &[&str] = &["fbingenieros-emailhub"];
+
+/// Tramos de NGINX_PLANTILLA que forman la puerta del portal.
+const PUERTA_ERROR: &str = "    error_page 401 = @entrar;\n";
+const PUERTA_RUTAS_INICIO: &str = "\n    # Puerta única:";
+const PUERTA_RUTAS_FIN: &str = "    location = /__despertar {";
+const PUERTA_AUTH: &str = "        auth_request /_gate;\n";
+
+fn plantilla_sin_puerta() -> String {
+    let t = NGINX_PLANTILLA.replace(PUERTA_ERROR, "").replace(PUERTA_AUTH, "");
+    match (t.find(PUERTA_RUTAS_INICIO), t.find(PUERTA_RUTAS_FIN)) {
+        (Some(a), Some(b)) if a < b => format!("{}{}", &t[..a], &t[b..]),
+        _ => t,
+    }
+}
+
 fn nginx_https(slug: &str, puerto: i64) -> String {
-    NGINX_PLANTILLA.replace("@HOST@", &format!("{slug}.{DOMINIO}")).replace("@DOMINIO@", DOMINIO).replace("@PUERTO@", &puerto.to_string()).replace("@SLUG@", slug)
+    let plantilla = if DEMOS_SIN_PUERTA.contains(&slug) { plantilla_sin_puerta() } else { NGINX_PLANTILLA.to_string() };
+    plantilla.replace("@HOST@", &format!("{slug}.{DOMINIO}")).replace("@DOMINIO@", DOMINIO).replace("@PUERTO@", &puerto.to_string()).replace("@SLUG@", slug)
 }
 
 async fn esperar_contenedor(contenedor: &str, puerto: i64, intentos: u32) -> R<()> {
@@ -1098,5 +1117,43 @@ mod pruebas_prisma {
         assert_eq!(version_prisma(&con_paquete(r#"{"dependencies":{"@prisma/client":"~6.1.0"}}"#)).as_deref(), Some("6.1.0"));
         assert_eq!(version_prisma(&con_paquete(r#"{"dependencies":{"next":"14.2.15"}}"#)), None);
         assert_eq!(version_prisma(&con_paquete(r#"{"devDependencies":{"prisma":"latest"}}"#)), None);
+    }
+}
+
+#[cfg(test)]
+mod pruebas_puerta {
+    use super::*;
+
+    fn completa(slug: &str, puerto: i64) -> String {
+        NGINX_PLANTILLA.replace("@HOST@", &format!("{slug}.{DOMINIO}")).replace("@DOMINIO@", DOMINIO).replace("@PUERTO@", &puerto.to_string()).replace("@SLUG@", slug)
+    }
+
+    #[test]
+    fn fb_no_lleva_la_puerta_y_conserva_lo_demas() {
+        let n = nginx_https("fbingenieros-emailhub", 4113);
+        for no in ["_gate", "@entrar", "auth_request", "demo-gate", "error_page 401", "Puerta", "@HOST@", "@PUERTO@", "@SLUG@", "@DOMINIO@"] {
+            assert!(!n.contains(no), "no debe contener {no}");
+        }
+        for si in [
+            "listen 443 ssl;", "ssl_certificate ", "ssl_certificate_key ", "return 301 https://", "error_page 502 503 504 = /__despertar;",
+            "location = /__despertar {", "/api/publico/despertar/fbingenieros-emailhub;", "proxy_pass http://localhost:4113;",
+            "X-Frame-Options", "X-Content-Type-Options", "Referrer-Policy", "X-Forwarded-For", "client_max_body_size 20M;",
+        ] {
+            assert!(n.contains(si), "falta {si}");
+        }
+        assert_eq!(n.matches('{').count(), n.matches('}').count());
+        // Solo se quitan líneas: lo que queda está, en el mismo orden, en la plantilla completa.
+        let todo = completa("fbingenieros-emailhub", 4113);
+        let mut lineas = todo.lines();
+        assert!(n.lines().all(|l| lineas.any(|x| x == l)));
+    }
+
+    #[test]
+    fn cualquier_otro_slug_conserva_la_puerta() {
+        for slug in ["rutero-logistica", "fbingenieros-emailhub-pruebas", "fbingenieros", "FBIngenieros-EmailHub", ""] {
+            let n = nginx_https(slug, 4200);
+            assert_eq!(n, completa(slug, 4200));
+            assert!(n.contains("auth_request /_gate;") && n.contains("error_page 401 = @entrar;"));
+        }
     }
 }
