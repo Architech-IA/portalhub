@@ -43,6 +43,10 @@ pub(crate) fn afectados_directos(filas: &[Value], origen: &str, cambiaron_requis
                 continue;
             }
             vistos.insert(clave.to_string());
+            // Incidentes, solicitudes, decisiones y fuentes son registros de lo que pasó: no se «ponen al día».
+            if matches!(t["fuente"]["tipo"].as_str(), Some("casos" | "decisiones" | "fuentes")) {
+                continue;
+            }
             if clave == "requisitos" || t["instancia"]["existe"] != true {
                 cola.push_back(clave.to_string());
             } else {
@@ -347,6 +351,15 @@ mod tests {
         assert_eq!(afectados_directos(&mapa(), "prd", false), vec!["diseno".to_string()]);
         let a = afectados_directos(&mapa(), "prd", true);
         assert!(a.contains(&"informe".to_string()) && a.contains(&"diseno".to_string()) && !a.contains(&"requisitos".to_string()));
+    }
+
+    #[test]
+    fn los_registros_historicos_no_se_revisan() {
+        let mut m = mapa();
+        let mut i = f("incidente", &["acta"], true);
+        i["fuente"] = json!({ "tipo": "casos" });
+        m.push(i);
+        assert!(!afectados_directos(&m, "acta", false).contains(&"incidente".to_string()));
     }
 
     #[test]
