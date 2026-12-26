@@ -47,6 +47,19 @@ fn es_sensible(t: &str) -> bool {
 }
 
 /// Marca qué líneas quedan fuera del bloque «estado vivo», que se regenera solo y no se toca.
+/// Las claves y tokens nunca se escriben en la memoria: la lee la IA en todas las sesiones y sus versiones no se borran.
+fn sin_claves(t: &str) -> String {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)\b((?:clave|contraseña|password|pin|token|api[ _-]?key|secreto?)(?:\s+[\p{L}]+){0,4}?\s*[:=]?\s*[«"'`(]*)([^\s«»"'`,;()]*\d[^\s«»"'`,;()]*)"#).expect("re")
+    });
+    RE.replace_all(t, |c: &regex::Captures| {
+        let v = &c[2];
+        let secreto = v.chars().count() >= 6 && (v.chars().any(|x| x.is_alphabetic()) || v.chars().all(|x| x.is_ascii_digit()));
+        if secreto { format!("{}[clave omitida]", &c[1]) } else { c[0].to_string() }
+    })
+    .into_owned()
+}
+
 fn editables(lineas: &[String]) -> Vec<bool> {
     let mut dentro = false;
     lineas
@@ -171,7 +184,7 @@ fn preparar(salida: &Value, material: &str, memoria: &str, personas: Option<&str
             None
         };
         let linea = if seccion == "Glosario" { format!("- {txt}") } else { format!("- {} · {txt}", fecha(&evidencia)) };
-        out.push(json!({ "seccion": seccion, "agregar": linea, "reemplaza": reemplaza, "evidencia": corta(&evidencia, 300), "porAprobar": motivo }));
+        out.push(json!({ "seccion": seccion, "agregar": sin_claves(&linea), "reemplaza": reemplaza, "evidencia": corta(&sin_claves(&evidencia), 300), "porAprobar": motivo }));
     }
     out
 }
@@ -417,6 +430,16 @@ mod tests {
     use super::*;
 
     const MEM: &str = "<!-- estado-vivo:inicio -->\n## Decisiones\n- viva\n<!-- estado-vivo:fin -->\n\n## Decisiones\n- 2026-01-01 · Se usa PostgreSQL\n\n## Glosario\n- SLA: tiempo de respuesta";
+
+    #[test]
+    fn las_claves_no_se_guardan() {
+        assert_eq!(sin_claves("usuario Demos, con correo a@b.co y clave Prueba.2026*, que entra"), "usuario Demos, con correo a@b.co y clave [clave omitida], que entra");
+        assert_eq!(sin_claves("La contraseña del usuario es: «Abc12345»"), "La contraseña del usuario es: «[clave omitida]»");
+        assert_eq!(sin_claves("el token sk-1a2b3c4d"), "el token [clave omitida]");
+        for t in ["La clave del entregable es `registro_demo`", "La fase 5 es clave para el proyecto", "2026-12-14 · Se usan 3 aseguradoras"] {
+            assert_eq!(sin_claves(t), t);
+        }
+    }
 
     fn op(seccion: &str, agregar: &str, reemplaza: Option<&str>) -> Value {
         json!({ "seccion": seccion, "agregar": agregar, "reemplaza": reemplaza })
