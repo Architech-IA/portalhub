@@ -28,7 +28,7 @@ const MAX_CARACTERES: usize = 30_000;
 const SECCIONES: [&str; 5] = ["Decisiones", "Acuerdos con el cliente", "Restricciones", "Glosario", "Pendientes y preguntas abiertas"];
 const AUTOR: &str = "Motor (memoria automática)";
 
-const SYS: &str = "Mantienes la MEMORIA DE UN PROYECTO: un documento corto que la IA lee en todas las sesiones. Recibes la memoria actual y material nuevo (una conversación o los cambios de un documento) y dices qué líneas agregar o reemplazar.\n\nQué guardar: solo hechos duraderos. Decisiones tomadas, acuerdos con el cliente, restricciones, términos propios del proyecto, pendientes y preguntas abiertas. No guardes conversación, avances rutinarios, detalles que ya están en los documentos ni lo que la memoria ya dice.\n- Una decisión existe solo si la tomó una persona. Lo que el Asistente propone o afirma no es una decisión, salvo que una persona lo acepte.\n- Si algo nuevo contradice o actualiza una línea existente, reemplázala: copia esa línea EXACTA en \"reemplaza\". Si un pendiente se resolvió, reemplázalo por cómo se resolvió.\n- No inventes. Cada línea lleva en \"evidencia\" una cita LITERAL y corta del material nuevo que la respalda.\n- Cada línea es una frase completa que se entiende sola, sin fecha (se agrega sola).\n- \"tipo\": ALCANCE si cambia lo que se va a entregar, los plazos o los compromisos; DINERO si toca precios, costos, pagos o presupuesto; NORMAL en lo demás.\n- Secciones: Decisiones, Acuerdos con el cliente, Restricciones, Glosario, Pendientes y preguntas abiertas.\nDevuelve SOLO un JSON: {\"lineas\": [{\"seccion\": \"…\", \"agregar\": \"…\", \"reemplaza\": null, \"tipo\": \"NORMAL\", \"evidencia\": \"…\"}]}. Si no hay nada que guardar: {\"lineas\": []}.";
+const SYS: &str = "Mantienes la MEMORIA DE UN PROYECTO: un documento corto que la IA lee en todas las sesiones. Recibes la memoria actual y material nuevo (una conversación o los cambios de un documento) y dices qué líneas agregar o reemplazar.\n\nQué guardar: solo hechos duraderos. Decisiones tomadas, acuerdos con el cliente, restricciones, términos propios del proyecto, pendientes y preguntas abiertas. No guardes conversación, avances rutinarios, detalles que ya están en los documentos ni lo que la memoria ya dice.\n- Tampoco guardes estados que caducan ni cómo funciona el portal: documentos o propuestas por revisar o aceptar, tareas, fases y criterios (el bloque «Estado vivo» ya los lleva al día), claves de entregables, límites de las herramientas ni fallos técnicos.\n- Una decisión existe solo si la tomó una persona. Lo que el Asistente propone o afirma no es una decisión, salvo que una persona lo acepte.\n- Si algo nuevo contradice o actualiza una línea existente, reemplázala: copia esa línea EXACTA en \"reemplaza\". Si un pendiente se resolvió, reemplázalo por cómo se resolvió.\n- No inventes. Cada línea lleva en \"evidencia\" una cita LITERAL y corta del material nuevo que la respalda. En una conversación, la cita es de un mensaje de una persona, no del Asistente; si la persona solo aceptó algo («sí, dale»), cita esa aceptación.\n- Cada línea es una frase completa que se entiende sola, sin fecha (se agrega sola).\n- \"tipo\": ALCANCE si cambia lo que se va a entregar, los plazos o los compromisos; DINERO si toca precios, costos, pagos o presupuesto; NORMAL en lo demás.\n- Secciones: Decisiones, Acuerdos con el cliente, Restricciones, Glosario, Pendientes y preguntas abiertas.\nDevuelve SOLO un JSON: {\"lineas\": [{\"seccion\": \"…\", \"agregar\": \"…\", \"reemplaza\": null, \"tipo\": \"NORMAL\", \"evidencia\": \"…\"}]}. Máximo 8 líneas, las más importantes. Si no hay nada que guardar, que es lo normal: {\"lineas\": []}.";
 
 // ═══════════════════════════ Lógica pura (con pruebas) ═══════════════════════════
 /// Texto comparable: sin viñeta, fecha, énfasis ni diferencias de espacios o mayúsculas.
@@ -123,18 +123,28 @@ fn deshacer(contenido: &str, ops: &[Value]) -> (String, usize) {
     (l.join("\n"), n)
 }
 
+/// ¿El texto (ya normalizado) contiene la cita? Las muy cortas («sí», «dale») deben aparecer como palabras enteras.
+fn contiene(texto: &str, cita: &str) -> bool {
+    let cita = cita.trim_end_matches(['.', '…', ' ']);
+    if cita.chars().count() >= 8 {
+        return texto.contains(cita);
+    }
+    let palabras = |t: &str| format!(" {} ", t.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" "));
+    !palabras(cita).trim().is_empty() && palabras(texto).contains(&palabras(cita))
+}
+
 /// Fecha del mensaje de donde sale la cita (primero los de personas): lo decidido en octubre lleva fecha de octubre aunque se lea hoy.
 fn fecha_de(msgs: &[&Msg], evidencia: &str) -> String {
     let ev = norma(evidencia);
-    let ev = ev.trim_end_matches(['.', '…', ' ']);
-    let dice = |m: &&&Msg| !ev.is_empty() && norma(&m.contenido.replace('\n', " ")).contains(ev);
+    let dice = |m: &&&Msg| contiene(&norma(&m.contenido.replace('\n', " ")), &ev);
     let m = msgs.iter().filter(|m| m.rol == "user").find(dice).or_else(|| msgs.iter().find(dice)).or(msgs.last());
     m.map(|m| fecha_5(&m.creado)).filter(|f| f.len() == 10).unwrap_or_else(hoy_5)
 }
 
 /// Convierte la respuesta de la IA en líneas listas para aplicar, ya clasificadas. `vetadas`: lo que una persona rechazó o deshizo.
-fn preparar(salida: &Value, material: &str, memoria: &str, vetadas: &[String], fecha: &dyn Fn(&str) -> String, privada: bool) -> Vec<Value> {
+fn preparar(salida: &Value, material: &str, memoria: &str, personas: Option<&str>, vetadas: &[String], fecha: &dyn Fn(&str) -> String, privada: bool) -> Vec<Value> {
     let (material, lineas) = (norma(&material.replace('\n', " ")), memoria.lines().map(String::from).collect::<Vec<_>>());
+    let personas = personas.map(|p| norma(&p.replace('\n', " ")));
     let mut out: Vec<Value> = vec![];
     for x in salida["lineas"].as_array().cloned().unwrap_or_default().iter().take(12) {
         let txt = x["agregar"].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
@@ -147,11 +157,15 @@ fn preparar(salida: &Value, material: &str, memoria: &str, vetadas: &[String], f
         let reemplaza = x["reemplaza"].as_str().and_then(|r| buscar(&lineas, r)).map(|i| lineas[i].clone());
         let evidencia = x["evidencia"].as_str().unwrap_or("").trim().to_string();
         let ev = norma(&evidencia);
+        // Lo que solo dijo el Asistente no es un hecho del proyecto: ni se escribe ni se pregunta.
+        if personas.as_deref().map(|p| !contiene(p, &ev)).unwrap_or(false) && contiene(&material, &ev) {
+            continue;
+        }
         let motivo = if privada {
             Some("viene de una sesión privada")
         } else if x["tipo"] == "DINERO" || x["tipo"] == "ALCANCE" || es_sensible(&txt) || es_sensible(&evidencia) || reemplaza.as_deref().map(es_sensible).unwrap_or(false) {
             Some("toca alcance o dinero")
-        } else if ev.chars().count() < 2 || !material.contains(ev.trim_end_matches(['.', '…', ' '])) {
+        } else if !contiene(&material, &ev) {
             Some("no se encontró la cita que lo respalda")
         } else {
             None
@@ -211,7 +225,7 @@ pub(super) async fn vigente(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: 
 }
 
 /// Le pregunta a la IA qué deja este material. No escribe nada.
-async fn extraer(st: &AppState, id: &str, fuente: &str, material: &str, fecha: &(dyn Fn(&str) -> String + Sync), privada: bool) -> Result<Vec<Value>, String> {
+async fn extraer(st: &AppState, id: &str, fuente: &str, material: &str, personas: Option<&str>, fecha: &(dyn Fn(&str) -> String + Sync), privada: bool) -> Result<Vec<Value>, String> {
     let e = |e: sqlx::Error| e.to_string();
     let nombre = fetch_text_opt(&st.pool, r#"SELECT nombre FROM "Solucion" WHERE id = $1"#, &[B::T(id.into())]).await.map_err(e)?.unwrap_or_default();
     let memoria = fetch_text_opt(&st.pool, r#"SELECT contenido FROM "ProyectoMemoria" WHERE "solucionId" = $1"#, &[B::T(id.into())]).await.map_err(e)?.unwrap_or_default();
@@ -231,9 +245,9 @@ async fn extraer(st: &AppState, id: &str, fuente: &str, material: &str, fecha: &
         if memoria.trim().is_empty() { "(vacía)" } else { memoria.trim() },
         if recientes.is_empty() { "(nada)" } else { &recientes }
     );
-    let salida = llm::call_open_code(st, SYS, &prompt, &format!("proyecto-memoria-{id}"), 3500, 140).await?;
-    let j = extraer_json(&salida).filter(|j| j["lineas"].is_array()).ok_or("la IA no devolvió el formato esperado")?;
-    Ok(preparar(&j, material, &memoria, &vetadas, fecha, privada))
+    let salida = llm::call_open_code(st, SYS, &prompt, &format!("proyecto-memoria-{id}"), 8000, 170).await?;
+    let j = extraer_json(&salida).filter(|j| j["lineas"].is_array()).ok_or_else(|| format!("la IA no devolvió el formato esperado ({} caracteres): {} […] {}", salida.chars().count(), corta(&salida, 80), salida.chars().skip(salida.chars().count().saturating_sub(80)).collect::<String>()))?;
+    Ok(preparar(&j, material, &memoria, personas, &vetadas, fecha, privada))
 }
 
 /// Escribe lo seguro, deja por aprobar lo demás y avisa.
@@ -287,7 +301,8 @@ pub(super) async fn desde_sesion(st: &AppState, sid: &str) -> Result<(), String>
         let Some((texto, hasta)) = tramo(&msgs, desde) else { return Ok(()) };
         let fuente = format!("sesión «{}»", corta(s["t"].as_str().unwrap_or(""), 80));
         let leidos: Vec<&Msg> = msgs.iter().filter(|m| m.orden > desde && m.orden <= hasta).collect();
-        let lineas = if leidos.iter().any(|m| m.rol == "user") { extraer(st, &sol, &fuente, &texto, &|ev| fecha_de(&leidos, ev), s["p"] == true).await? } else { vec![] };
+        let personas = leidos.iter().filter(|m| m.rol == "user").map(|m| m.contenido.as_str()).collect::<Vec<_>>().join("\n");
+        let lineas = if !personas.trim().is_empty() { extraer(st, &sol, &fuente, &texto, Some(&personas), &|ev| fecha_de(&leidos, ev), s["p"] == true).await? } else { vec![] };
         if mover(st, sid, desde, hasta).await.map_err(e)? == 0 {
             return Ok(());
         }
@@ -305,7 +320,7 @@ async fn desde_documento(st: &AppState, id: &str, clave: &str) -> Result<(), Str
     let antes = fetch_text_opt(&st.pool, r#"SELECT contenido FROM "MemoriaFuente" WHERE "solucionId" = $1 AND clave = $2"#, &[B::T(id.into()), B::T(clave.into())]).await.map_err(e)?;
     let fuente = format!("cambio en «{nombre}»");
     let lineas = match antes.as_deref().and_then(|a| diferencia(a, &ahora)) {
-        Some(d) => extraer(st, id, &fuente, &d, &|_| hoy_5(), false).await?,
+        Some(d) => extraer(st, id, &fuente, &d, None, &|_| hoy_5(), false).await?,
         None => vec![],
     };
     guardar(st, id, &fuente, None, lineas).await?;
@@ -443,11 +458,11 @@ mod tests {
             { "seccion": "Decisiones", "agregar": "El logo es verde oscuro", "tipo": "NORMAL", "evidencia": "usar el logo verde" },
             { "seccion": "Decisiones", "agregar": "Algo ya rechazado", "tipo": "NORMAL", "evidencia": "logo azul" },
         ] });
-        let r = preparar(&j, material, MEM, &["- 2025-01-01 · algo ya rechazado".into()], &|_| "2026-12-26".into(), false);
+        let r = preparar(&j, material, MEM, None, &["- 2025-01-01 · algo ya rechazado".into()], &|_| "2026-12-26".into(), false);
         assert_eq!(r.len(), 4);
         assert!(r[0]["porAprobar"].is_null() && r[0]["agregar"] == "- 2026-12-26 · El logo es azul");
         assert!(r[1..].iter().all(|o| o["porAprobar"].is_string()));
-        assert!(preparar(&j, material, MEM, &[], &|_| "2026-12-26".into(), true).iter().all(|o| o["porAprobar"].is_string()), "sesión privada");
+        assert!(preparar(&j, material, MEM, None, &[], &|_| "2026-12-26".into(), true).iter().all(|o| o["porAprobar"].is_string()), "sesión privada");
     }
 
     #[test]
@@ -461,6 +476,18 @@ mod tests {
             desde = h;
         }
         assert_eq!(vistos, 8);
+    }
+
+    #[test]
+    fn lo_que_solo_dijo_la_ia_no_entra() {
+        let j = json!({ "lineas": [
+            { "seccion": "Decisiones", "agregar": "Habrá un chat interno", "tipo": "NORMAL", "evidencia": "agregar un chat interno" },
+            { "seccion": "Decisiones", "agregar": "Se usa el color azul", "tipo": "NORMAL", "evidencia": "sí" },
+        ] });
+        let r = preparar(&j, "Asistente: podríamos agregar un chat interno. Freddy: sí, el azul", MEM, Some("sí, el azul"), &[], &|_| "2026-12-26".into(), false);
+        assert_eq!(r.len(), 1);
+        assert!(r[0]["agregar"] == "- 2026-12-26 · Se usa el color azul" && r[0]["porAprobar"].is_null());
+        assert!(!contiene("la visita fue así", "sí") && contiene("bueno, sí.", "sí"));
     }
 
     #[test]
