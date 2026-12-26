@@ -929,6 +929,19 @@ async fn construir_contexto(st: &AppState, solucion_id: &str, sesion: Option<&Va
             fuentes[c.idx]["nota"] = unir("omitida: no cabe en el presupuesto total de contexto");
         }
     }
+    // El resumen de la conversación es una foto de cuando se escribió: si un documento cambió después, manda el documento.
+    if !resumen.trim().is_empty() {
+        if let Some(desde) = sesion.and_then(|s| s["resumenActualizado"].as_str()).map(|t| t.chars().take(19).collect::<String>()) {
+            const DOCUMENTALES: [&str; 11] = ["ficha", "memoria", "prd", "diseno", "plan_ejec", "cronograma", "plan_trabajo", "documentos", "riesgos", "hitos", "adjuntos"];
+            let cambiadas: Vec<String> = fuentes.iter().filter(|f| f["estado"] != "fuera_de_fase" && f["estado"] != "excluida")
+                .filter(|f| f["clave"].as_str().map(|k| DOCUMENTALES.contains(&k)).unwrap_or(false))
+                .filter_map(|f| { let a: String = f["actualizado"].as_str()?.chars().take(19).collect(); if a.replace(' ', "T") > desde.replace(' ', "T") { Some(format!("«{}» (cambió el {})", f["etiqueta"].as_str().unwrap_or(""), a.replace('T', " "))) } else { None } })
+                .collect();
+            if !cambiadas.is_empty() {
+                partes.insert(0, format!("## Aviso: fuentes que cambiaron después del resumen\nEl «Resumen de esta sesión» se escribió el {}. Después cambiaron: {}.\nSi el resumen contradice a esas fuentes, MANDA LA FUENTE ACTUAL: lo que el resumen diga sobre eso puede estar viejo.", desde.replace('T', " "), cambiadas.join("; ")));
+            }
+        }
+    }
     if let Some(p) = &pos {
         let aun: Vec<&str> = fuentes.iter().filter(|f| f["estado"] == "fuera_de_fase").filter_map(|f| f["etiqueta"].as_str()).collect();
         let mut nota = format!(
@@ -1671,7 +1684,7 @@ async fn asegurar_resumen(st: &AppState, sesion_id: &str, todo: bool) -> Result<
         bloque.push(m);
     }
     volcar!();
-    exec(&st.pool, r#"UPDATE "ProyectoSesion" SET resumen = $2, "resumenHastaOrden" = $3::int WHERE id = $1"#, &[B::T(sesion_id.into()), B::T(resumen), B::I(hasta)]).await.map_err(|e| e.to_string())?;
+    exec(&st.pool, r#"UPDATE "ProyectoSesion" SET resumen = $2, "resumenHastaOrden" = $3::int, "resumenActualizado" = NOW() WHERE id = $1"#, &[B::T(sesion_id.into()), B::T(resumen), B::I(hasta)]).await.map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -2016,7 +2029,7 @@ async fn extraer_plan(st: &AppState, sesion_id: &str, usuario_id: &str) -> Resul
     asegurar_resumen(st, sesion_id, false).await?;
     let s2 = fetch_json_opt(&st.pool, r#"SELECT to_jsonb(s) FROM "ProyectoSesion" s WHERE s.id = $1"#, &[B::T(sesion_id.into())]).await.map_err(|e| e.to_string())?.ok_or("Sesión no encontrada")?;
     let solucion_id = s["solucionId"].as_str().unwrap_or("").to_string();
-    let ses_ctx = json!({ "id": s["id"], "resumen": s2["resumen"], "fuentesExcluidas": s["fuentesExcluidas"] });
+    let ses_ctx = json!({ "id": s["id"], "resumen": s2["resumen"], "resumenActualizado": s2["resumenActualizado"], "fuentesExcluidas": s["fuentesExcluidas"] });
     let ctx = construir_contexto(st, &solucion_id, Some(&ses_ctx), usuario_id, None).await.map_err(|e| e.to_string())?.ok_or("El proyecto ya no existe.")?;
     let existentes = fetch_json(&st.pool, r#"SELECT COALESCE(jsonb_agg(title), '[]'::jsonb) FROM (SELECT title FROM "BacklogItem" WHERE "solucionId" = $1 LIMIT 200) x"#, &[B::T(solucion_id)]).await.map_err(|e| e.to_string())?;
     let existentes: Vec<String> = existentes.as_array().cloned().unwrap_or_default().iter().filter_map(|t| t.as_str().map(String::from)).collect();
