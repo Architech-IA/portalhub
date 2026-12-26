@@ -321,6 +321,10 @@ pub async fn solucion_actualizar(State(st): State<AppState>, sesion: Session, Pa
         Ok(None) => return Err(ApiError::internal("Error al actualizar la solución")),
     };
 
+    if crate::routes::artefactos::CLAVES.iter().any(|k| presente(&body, k)) {
+        crate::routes::impacto::cambios::sincronizar_despues(&st, &id, &nombre_de(&sesion));
+    }
+
     // 5. Línea base: cuando PRD y diseño quedan aprobados por primera vez
     let aprobado = |k: &str| solucion[k].as_str().map(|t| parse_o_texto(t)["estadoDocumento"] == "APROBADO").unwrap_or(false);
     if aprobado("prd") && aprobado("disenoTecnico") {

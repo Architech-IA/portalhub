@@ -96,7 +96,7 @@ async fn instancia(st: &AppState, id: &str, sol: &Value, t: &Value) -> Result<Va
             let claves = serde_json::to_string(&t["entregableClaves"]).unwrap_or_else(|_| "[]".into());
             let r = fetch_json(
                 &st.pool,
-                r#"SELECT jsonb_build_object('n', COUNT(*), 'version', COALESCE(MAX(version), 0), 'actualizado', MAX("updatedAt"), 'pendiente', COALESCE(bool_or(propuesta IS NOT NULL), false))
+                r#"SELECT jsonb_build_object('n', COUNT(*), 'version', COALESCE(MAX(version), 0), 'revision', COALESCE(SUM(version), 0), 'actualizado', MAX("updatedAt"), 'pendiente', COALESCE(bool_or(propuesta IS NOT NULL), false))
                    FROM "ProyectoDocumento" WHERE "solucionId" = $1 AND btrim(COALESCE(contenido, '')) <> ''
                      AND "entregableClave" IN (SELECT jsonb_array_elements_text($2::text::jsonb))"#,
                 &[B::T(id.into()), B::T(claves)],
@@ -104,7 +104,7 @@ async fn instancia(st: &AppState, id: &str, sol: &Value, t: &Value) -> Result<Va
             .await?;
             let existe = r["n"].as_i64().unwrap_or(0) > 0;
             let estado = if !existe { "SIN_CONTENIDO" } else if r["pendiente"].as_bool().unwrap_or(false) { "EN_REVISION" } else { "VIGENTE" };
-            Ok(json!({ "soporte": true, "existe": existe, "estado": estado, "version": r["version"].as_i64().unwrap_or(0), "actualizado": r["actualizado"] }))
+            Ok(json!({ "soporte": true, "existe": existe, "estado": estado, "version": r["version"].as_i64().unwrap_or(0), "revision": r["revision"], "actualizado": r["actualizado"] }))
         }
         "memoria" => {
             let r = fetch_json_opt(
@@ -202,8 +202,14 @@ async fn calcular(st: &AppState, id: &str) -> Result<Calculo, ApiError> {
     Ok(Calculo { tipos, instancias, sol })
 }
 
+/// Número que sube con cada cambio. En los tipos formados por varios documentos es la suma de sus versiones: con la mayor, editar el
+/// que va más atrás no se notaba.
+pub(crate) fn revision_de(inst: &Value) -> Option<i64> {
+    inst["revision"].as_i64().or_else(|| inst["version"].as_i64())
+}
+
 fn versiones_actuales(c: &Calculo) -> HashMap<String, i64> {
-    c.instancias.iter().filter(|(_, v)| v["existe"].as_bool().unwrap_or(false)).filter_map(|(k, v)| v["version"].as_i64().map(|n| (k.clone(), n))).collect()
+    c.instancias.iter().filter(|(_, v)| v["existe"].as_bool().unwrap_or(false)).filter_map(|(k, v)| revision_de(v).map(|n| (k.clone(), n))).collect()
 }
 
 // ═══════════════════════════ Rutas ═══════════════════════════
@@ -329,11 +335,17 @@ async fn derivar(State(st): State<AppState>, sesion: Session, Path((id, clave)):
     if !sesion.is_service {
         sesion.require_user()?;
     }
-    let c = calcular(&st, &id).await?;
-    let _ = &c.sol;
-    let tipo = c.tipos.iter().find(|t| t["clave"] == clave.as_str()).ok_or_else(|| ApiError::not_found("Tipo de artefacto desconocido"))?;
-    let actuales = versiones_actuales(&c);
     let quien = nombre_de(&sesion);
+    let n = registrar_derivacion(&st, &id, &clave, &quien).await?;
+    crate::routes::impacto::cambios::cerrar_de_artefacto(&st, &id, &clave, &quien).await?;
+    Ok(Json(json!({ "ok": true, "clave": clave, "entradasRegistradas": n })))
+}
+
+pub(crate) async fn registrar_derivacion(st: &AppState, id: &str, clave: &str, quien: &str) -> Result<usize, ApiError> {
+    let c = calcular(st, id).await?;
+    let _ = &c.sol;
+    let tipo = c.tipos.iter().find(|t| t["clave"] == clave).ok_or_else(|| ApiError::not_found("Tipo de artefacto desconocido"))?;
+    let actuales = versiones_actuales(&c);
     let mut n = 0;
     for e in entradas_de(tipo) {
         if let Some(v) = actuales.get(&e) {
@@ -341,13 +353,13 @@ async fn derivar(State(st): State<AppState>, sesion: Session, Path((id, clave)):
                 &st.pool,
                 r#"INSERT INTO "ArtefactoDerivacion" ("solucionId", "claveHija", "claveOrigen", "versionOrigen", "registradaEn", "registradaPor") VALUES ($1, $2, $3, $4, NOW(), $5)
                    ON CONFLICT ("solucionId", "claveHija", "claveOrigen") DO UPDATE SET "versionOrigen" = EXCLUDED."versionOrigen", "registradaEn" = NOW(), "registradaPor" = EXCLUDED."registradaPor""#,
-                &[B::T(id.clone()), B::T(clave.clone()), B::T(e), B::I(*v), B::T(quien.clone())],
+                &[B::T(id.into()), B::T(clave.into()), B::T(e), B::I(*v), B::T(quien.into())],
             )
             .await?;
             n += 1;
         }
     }
-    Ok(Json(json!({ "ok": true, "clave": clave, "entradasRegistradas": n })))
+    Ok(n)
 }
 
 #[cfg(test)]

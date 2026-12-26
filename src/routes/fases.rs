@@ -715,7 +715,7 @@ async fn historial(st: &AppState, sol: &str, fase: &str, accion: &str, a: &Actor
     }
 }
 
-async fn notificar_admins(st: &AppState, sol: &str, titulo: &str, mensaje: &str) {
+pub(crate) async fn notificar_admins(st: &AppState, sol: &str, titulo: &str, mensaje: &str) {
     let r = exec(
         &st.pool,
         r#"INSERT INTO "Notification" (id, "userId", type, title, message, link, read, "createdAt")

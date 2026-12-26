@@ -23,8 +23,11 @@ use crate::{
     util::{exec, fetch_json, fetch_json_opt, fetch_text_opt, B},
 };
 
+pub(crate) mod cambios;
+
 pub fn router() -> Router<AppState> {
     Router::new()
+        .merge(cambios::router())
         .route("/api/soluciones/{id}/catalogo-artefactos/{clave}/impacto", get(impacto))
         .route("/api/soluciones/{id}/catalogo-artefactos/{clave}/regenerar", post(regenerar))
 }
@@ -107,15 +110,10 @@ async fn impacto(State(st): State<AppState>, sesion: Session, Path((id, clave)):
         })
         .collect();
 
-    // Requisitos que cambiaron entre las dos últimas versiones del PRD (solo si el artefacto es el PRD o los requisitos).
+    // Requisitos que cambiaron en la última edición del PRD (solo si el artefacto es el PRD o los requisitos).
     let (mut cambiados, mut tareas, mut pruebas) = (vec![], Value::Array(vec![]), Value::Array(vec![]));
     if clave == "prd" || clave == "requisitos" {
-        let v = fetch_json(&st.pool, r#"SELECT COALESCE(jsonb_agg(contenido ORDER BY version DESC), '[]'::jsonb) FROM (SELECT contenido, version FROM "SolucionPrdVersion" WHERE "solucionId" = $1 ORDER BY version DESC LIMIT 2) x"#, &[B::T(id.clone())]).await?;
-        let versiones: Vec<Value> = v.as_array().cloned().unwrap_or_default();
-        if versiones.len() == 2 {
-            let (actual, anterior) = (parse_o_texto(versiones[0].as_str().unwrap_or("")), parse_o_texto(versiones[1].as_str().unwrap_or("")));
-            cambiados = requisitos_cambiados(&anterior, &actual);
-        }
+        cambiados = cambios::requisitos_del_ultimo_cambio(&st, &id).await?;
         if !cambiados.is_empty() {
             let ids = serde_json::to_string(&cambiados.iter().map(|c| c.0.clone()).collect::<Vec<_>>()).unwrap_or_else(|_| "[]".into());
             tareas = fetch_json(&st.pool, r#"SELECT COALESCE(jsonb_agg(jsonb_build_object('taskCode', "taskCode", 'title', title, 'status', status)), '[]'::jsonb) FROM "BacklogItem" WHERE "solucionId" = $1 AND "prdRequisitoId" IN (SELECT jsonb_array_elements_text($2::text::jsonb))"#, &[B::T(id.clone()), B::T(ids.clone())]).await?;
@@ -125,7 +123,7 @@ async fn impacto(State(st): State<AppState>, sesion: Session, Path((id, clave)):
     let n_t = tareas.as_array().map(|a| a.len()).unwrap_or(0);
     let n_p = pruebas.as_array().map(|a| a.len()).unwrap_or(0);
     let resumen = if clave == "prd" || clave == "requisitos" {
-        format!("{} artefacto(s) dependen de este; {} requisito(s) cambiaron entre las dos últimas versiones del PRD, con {n_t} tarea(s) y {n_p} prueba(s) de aceptación a revisar.", deps.len(), cambiados.len())
+        format!("{} artefacto(s) dependen de este; {} requisito(s) cambiaron en la última edición del PRD, con {n_t} tarea(s) y {n_p} prueba(s) de aceptación a revisar.", deps.len(), cambiados.len())
     } else {
         format!("{} artefacto(s) dependen de este: si cambia, hay que revisarlos.", deps.len())
     };
@@ -189,6 +187,10 @@ async fn regenerar(State(st): State<AppState>, sesion: Session, Path((id, clave)
     }
     let actual_doc = fetch_text_opt(&st.pool, r#"SELECT contenido FROM "ProyectoDocumento" WHERE "solucionId" = $1 AND "faseClave" = $2 AND "entregableClave" = $3"#, &[B::T(id.clone()), B::T(fase.clone()), B::T(entregable.clone())]).await?.unwrap_or_default();
 
+    // Con más texto del que cabe en la petición, la IA solo vería el principio y la propuesta perdería el resto.
+    if actual_doc.trim().chars().count() > 5000 {
+        return Err(ApiError::bad_request("Este documento es largo para rehacerlo de una vez sin perder contenido. Ábrelo y pídele el ajuste al Agente Documentador, o a la sesión de su fase."));
+    }
     let sistema = "Eres un redactor técnico de proyectos de software. Actualiza el documento indicado para que refleje el contenido vigente de sus fuentes. Si hay una versión actual, conserva su estructura, su tono y todo lo que siga siendo cierto; cambia solo lo que quedó desactualizado y marca con «(NUEVO)» lo que añadas. Si no hay versión actual, créalo con títulos claros. No inventes datos que no estén en las fuentes: si falta información, deja «Por definir». Responde SOLO con el documento en Markdown, sin explicaciones.";
     let usuario = format!("DOCUMENTO A ACTUALIZAR: {nombre_tipo}\n\nVERSIÓN ACTUAL:\n{}\n\nFUENTES VIGENTES:\n{entradas_txt}", if actual_doc.trim().is_empty() { "(no existe todavía)".to_string() } else { recorte(actual_doc.trim(), 5000) });
     let respuesta = crate::llm::call_open_code(&st, sistema, &usuario, &format!("regenerar-{id}-{clave}"), 3500, 50).await.map_err(|e| ApiError::bad_request(format!("El modelo no respondió: {e}")))?;

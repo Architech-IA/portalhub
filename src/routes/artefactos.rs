@@ -906,6 +906,7 @@ async fn propuesta_decidir(State(st): State<AppState>, sesion: Session, Path(pid
             }
             reabrir_si_aprobado(&st, &sol, &clave, &nombre_de(&sesion)).await;
             super::fases::salida_aceptada(&st, &sol, &clave).await;
+            super::impacto::cambios::sincronizar_despues(&st, &sol, &nombre_de(&sesion));
             "ACEPTADA"
         }
         Some("rechazar") => "RECHAZADA",

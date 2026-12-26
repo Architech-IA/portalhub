@@ -131,6 +131,7 @@ async fn escribir(st: &AppState, id: &str, fase: &str, clave: &str, titulo: &str
         &[B::T(new_id()), B::T(f["id"].as_str().unwrap_or_default().into()), B::I(f["version"].as_i64().unwrap_or(1)), B::T(contenido.into()), B::OT(nota), B::T(por.into())],
     )
     .await?;
+    crate::routes::impacto::cambios::sincronizar_despues(st, id, por);
     f["existe"] = json!(true);
     Ok(f)
 }
@@ -574,6 +575,10 @@ pub(super) async fn decidir(State(st): State<AppState>, o: Opcional, Path((id, f
     let propuesta = fila["propuesta"].as_str().filter(|p| !p.trim().is_empty()).ok_or_else(|| ApiError::bad_request("No hay ninguna propuesta pendiente"))?.to_string();
     match body["accion"].as_str() {
         Some("aceptar") => {
+            // Cambiar lo que ya se aprobó en una fase anterior lo decide un administrador, igual que en los artefactos del hub.
+            if !u.sistema && !o.0.as_ref().map(|s| s.is_admin()).unwrap_or(false) && crate::routes::impacto::cambios::fase_cerrada(&st, &id, &fase).await? {
+                return Err(ApiError::forbidden("Este documento es de una fase ya aprobada: solo un administrador acepta cambios"));
+            }
             escribir(&st, &id, &fase, &clave, r["titulo"].as_str().unwrap_or("Documento"), &propuesta, fila["version"].as_i64().unwrap_or(1), Some("Propuesta de la IA aceptada".into()), &u.nombre).await?;
             quitar_propuesta(&st, &id, &fase, &clave).await?;
             crate::routes::fases::completar_actividad_de(&st, &id, &fase, &clave).await;

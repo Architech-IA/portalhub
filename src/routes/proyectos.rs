@@ -942,6 +942,9 @@ async fn construir_contexto(st: &AppState, solucion_id: &str, sesion: Option<&Va
             }
         }
     }
+    if let Some(t) = super::impacto::cambios::para_contexto(st, solucion_id, pos.as_ref().map(|p| p.posteriores.as_slice()).unwrap_or(&[])).await {
+        partes.insert(0, t);
+    }
     if let Some(p) = &pos {
         let aun: Vec<&str> = fuentes.iter().filter(|f| f["estado"] == "fuera_de_fase").filter_map(|f| f["etiqueta"].as_str()).collect();
         let mut nota = format!(
