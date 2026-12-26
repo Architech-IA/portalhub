@@ -209,6 +209,23 @@ async fn regenerar(State(st): State<AppState>, sesion: Session, Path((id, clave)
     Ok(Json(json!({ "ok": true, "fase": fase, "entregable": entregable, "caracteres": md.chars().count() })))
 }
 
+/// Nombre y texto vigente de un artefacto (todos los documentos que lo forman), tal como lo lee una persona. `None` si está vacío.
+pub(crate) async fn texto_de_artefacto(st: &AppState, id: &str, clave: &str) -> Result<Option<(String, String)>, sqlx::Error> {
+    let Some(t) = fetch_json_opt(&st.pool, r#"SELECT to_jsonb(t) FROM "ArtefactoTipo" t WHERE t.clave = $1"#, &[B::T(clave.into())]).await? else { return Ok(None) };
+    let texto = match t["fuente"]["tipo"].as_str().unwrap_or("") {
+        "solucion_columna" => {
+            let col = t["fuente"]["columna"].as_str().unwrap_or("");
+            let crudo = fetch_text_opt(&st.pool, r#"SELECT to_jsonb(so)->>$2 FROM "Solucion" so WHERE so.id = $1"#, &[B::T(id.into()), B::T(col.into())]).await?.unwrap_or_default();
+            let mut s = String::new();
+            cuerpo(&parse_o_texto(&crudo), 3, &mut s);
+            s
+        }
+        "documento_fase" => fetch_text_opt(&st.pool, r#"SELECT string_agg(titulo || E'\n' || contenido, E'\n\n' ORDER BY "faseClave", "entregableClave") FROM "ProyectoDocumento" WHERE "solucionId" = $1 AND "entregableClave" IN (SELECT jsonb_array_elements_text($2::text::jsonb)) AND btrim(COALESCE(contenido, '')) <> ''"#, &[B::T(id.into()), B::T(t["entregableClaves"].to_string())]).await?.unwrap_or_default(),
+        _ => String::new(),
+    };
+    Ok((!texto.trim().is_empty()).then(|| (t["nombre"].as_str().unwrap_or(clave).to_string(), texto)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -38,6 +38,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/proyectos/{id}/sprints", get(sprints_listar))
         .route("/api/proyectos/{id}/memoria", get(memoria_obtener).put(memoria_guardar))
         .route("/api/proyectos/{id}/memoria/propuestas/{pid}", post(memoria_resolver))
+        .route("/api/proyectos/{id}/memoria/versiones/{v}/deshacer", post(memoria_auto::deshacer_version))
         .route("/api/proyectos/{id}/adjuntos", get(adjuntos_listar).post(adjunto_subir))
         .route("/api/proyectos/{id}/adjuntos/{aid}", delete(adjunto_eliminar))
         .route("/api/proyectos/{id}/sesiones", post(sesion_crear))
@@ -233,6 +234,12 @@ pub(crate) async fn estilo_para_prompt(st: &AppState, solucion: &str) -> String 
 }
 mod generados;
 mod ia;
+mod memoria_auto;
+
+/// La memoria del proyecto se actualiza sola en segundo plano (en el servicio motor).
+pub(crate) fn iniciar_memoria(st: AppState) {
+    memoria_auto::iniciar(st);
+}
 
 // ── Utilidades de texto ──────────────────────────────────────────────────────────────────────
 fn corta(t: &str, max: usize) -> String {
@@ -1904,8 +1911,6 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
     }
 }
 
-const SYS_MEMORIA: &str = "Mantienes la MEMORIA DE UN PROYECTO: un documento markdown corto y curado que la IA lee en TODAS las sesiones. Recibes la memoria actual y lo tratado en una sesión que acaba de cerrarse. Decide si hay algo que merezca quedar en la memoria y devuelve la memoria COMPLETA actualizada.\n\nReglas:\n- Guarda solo hechos duraderos: decisiones (con fecha), acuerdos con el cliente, restricciones, glosario, supuestos confirmados, pendientes y preguntas abiertas. No guardes conversación, saludos ni opiniones pasajeras.\n- Conserva lo que ya estaba; solo quita o marca como reemplazado algo si esta sesión lo contradice explícitamente.\n- No inventes: todo debe salir de la sesión o de la memoria actual. Marca «Por confirmar» lo dudoso.\n- Estructura sugerida: # Memoria del proyecto / ## Decisiones / ## Acuerdos con el cliente / ## Restricciones / ## Glosario / ## Pendientes y preguntas abiertas.\n- Bullets con fecha en formato AAAA-MM-DD cuando aplique.\nDevuelve SOLO un JSON: {\"sinCambios\": true} si no hay nada que guardar, o {\"sinCambios\": false, \"cambios\": \"1-3 frases con lo que se agregó o cambió\", \"memoria\": \"<markdown completo>\"}";
-
 /// Extrae un objeto JSON de la salida del modelo (con o sin fences, o rodeado de texto).
 pub(super) fn extraer_json(t: &str) -> Option<Value> {
     static FENCE_INI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^```(?:json)?\s*").expect("re"));
@@ -1943,39 +1948,7 @@ async fn procesar_cierre(st: AppState, sesion_id: String) {
             return Ok(());
         }
         asegurar_resumen(&st, &sesion_id, true).await?;
-        let s2 = fetch_json_opt(&st.pool, r#"SELECT to_jsonb(s) FROM "ProyectoSesion" s WHERE s.id = $1"#, &[B::T(sesion_id.clone())]).await.map_err(|e| e.to_string())?.ok_or("sesión")?;
-        let solucion_id = s["solucionId"].as_str().unwrap_or("").to_string();
-        let memoria = fetch_json_opt(&st.pool, r#"SELECT to_jsonb(m) FROM "ProyectoMemoria" m WHERE m."solucionId" = $1"#, &[B::T(solucion_id.clone())]).await.map_err(|e| e.to_string())?;
-        let nombre = fetch_text_opt(&st.pool, r#"SELECT nombre FROM "Solucion" WHERE id = $1"#, &[B::T(solucion_id.clone())]).await.map_err(|e| e.to_string())?.unwrap_or_default();
-        let mut literal = String::new();
-        for m in msgs.iter().rev() {
-            if literal.chars().count() >= 9000 {
-                break;
-            }
-            literal = format!("{}: {}\n\n{literal}", etiqueta_autor(m), m.contenido);
-        }
-        let mem_actual = memoria.as_ref().and_then(|m| m["contenido"].as_str()).map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).unwrap_or_else(|| "(vacía)".into());
-        let prompt = format!(
-            "Proyecto: {nombre}\nFecha de hoy: {} (UTC-5)\nSesión cerrada: «{}» ({})\n\nMEMORIA ACTUAL:\n{mem_actual}\n\nRESUMEN DE LA SESIÓN:\n{}\n\nÚLTIMOS MENSAJES LITERALES:\n{literal}",
-            hoy_5(),
-            s2["titulo"].as_str().unwrap_or(""),
-            s2["tipo"].as_str().unwrap_or(""),
-            s2["resumen"].as_str().filter(|r| !r.is_empty()).unwrap_or("(sin resumen)")
-        );
-        let salida = llm::call_open_code(&st, SYS_MEMORIA, &prompt, &format!("proyecto-memoria-{sesion_id}"), 3500, 140).await?;
-        if let Some(j) = extraer_json(&salida) {
-            if j["sinCambios"] == false {
-                if let Some(mem) = j["memoria"].as_str().map(|m| m.trim().to_string()).filter(|m| !m.is_empty()) {
-                    exec(
-                        &st.pool,
-                        r#"INSERT INTO "ProyectoMemoriaPropuesta" ("solucionId", "sesionId", "contenidoPropuesto", "resumenCambios", "baseVersion") VALUES ($1, $2, $3, $4, $5::int)"#,
-                        &[B::T(solucion_id), B::T(sesion_id.clone()), B::T(mem), B::T(j["cambios"].as_str().map(|c| c.trim().to_string()).unwrap_or_default()), B::I(memoria.as_ref().and_then(|m| m["version"].as_i64()).unwrap_or(0))],
-                    )
-                    .await
-                    .map_err(|e| e.to_string())?;
-                }
-            }
-        }
+        memoria_auto::desde_sesion(&st, &sesion_id).await?;
         exec(&st.pool, r#"UPDATE "ProyectoSesion" SET "cierreEstado" = 'LISTO', "updatedAt" = NOW() WHERE id = $1"#, &[B::T(sesion_id.clone())]).await.map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -2594,12 +2567,21 @@ async fn memoria_obtener(State(st): State<AppState>, o: Opcional, Path(id): Path
         r#"SELECT jsonb_build_object(
              'memoria', COALESCE((SELECT to_jsonb(m) FROM "ProyectoMemoria" m WHERE m."solucionId" = $1),
                                  jsonb_build_object('solucionId', $1::text, 'contenido', '', 'version', 0, 'actualizadoPor', NULL, 'updatedAt', NULL)),
-             'versiones', COALESCE((SELECT jsonb_agg(jsonb_build_object('version', x.version, 'origen', x.origen, 'autor', x.autor, 'nota', x.nota, 'createdAt', x."createdAt") ORDER BY x.version DESC)
+             'versiones', COALESCE((SELECT jsonb_agg(jsonb_build_object('version', x.version, 'origen', x.origen, 'autor', x.autor, 'nota', x.nota, 'createdAt', x."createdAt", 'ops', x.ops, 'deshechaPor', x."deshechaPor", 'deshechaEn', x."deshechaEn") ORDER BY x.version DESC)
                            FROM (SELECT * FROM "ProyectoMemoriaVersion" WHERE "solucionId" = $1 ORDER BY version DESC LIMIT 50) x), '[]'::jsonb),
              'propuestas', COALESCE((SELECT jsonb_agg(to_jsonb(p) ORDER BY p."createdAt" DESC) FROM "ProyectoMemoriaPropuesta" p WHERE p."solucionId" = $1 AND p.estado = 'PENDIENTE'), '[]'::jsonb))"#,
         &[B::T(id)],
     )
     .await?;
+    let mut d = d;
+    // Las propuestas por líneas se calculan sobre la memoria de ahora: no caducan aunque la memoria haya seguido cambiando.
+    let (actual, version) = (d["memoria"]["contenido"].as_str().unwrap_or("").to_string(), d["memoria"]["version"].clone());
+    for p in d["propuestas"].as_array_mut().into_iter().flatten() {
+        if let Some(ops) = p["ops"].as_array().cloned() {
+            p["contenidoPropuesto"] = json!(memoria_auto::aplicar(&actual, &ops).0);
+            p["baseVersion"] = version.clone();
+        }
+    }
     Ok(Json(d))
 }
 
@@ -2667,35 +2649,37 @@ async fn memoria_resolver(State(st): State<AppState>, o: Opcional, Path((id, pid
         Some("aprobar") => {}
         _ => return Err(ApiError::bad_request("accion debe ser aprobar o rechazar")),
     }
-    let contenido = s(&b, "contenido").map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).unwrap_or_else(|| p["contenidoPropuesto"].as_str().unwrap_or("").to_string());
+    // Las propuestas automáticas quedan para aprobar porque tocan alcance o dinero: las decide un administrador.
+    let ops = p["ops"].as_array().cloned();
+    if ops.is_some() && !o.0.as_ref().map(|s| s.is_admin()).unwrap_or(false) {
+        return Err(ApiError::forbidden("Esto lo aprueba un administrador"));
+    }
+    let editado = s(&b, "contenido").map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+    let forzar = b.get("forzar").and_then(|v| v.as_bool()).unwrap_or(false);
+    let mut tx = st.pool.begin().await?;
+    let (version, actual) = memoria_auto::vigente(&mut tx, &id).await?;
+    let (contenido, hechas) = match (&editado, &ops) {
+        (None, Some(ops)) => {
+            let (c, h) = memoria_auto::aplicar(&actual, ops);
+            (c, Some(h))
+        }
+        _ => {
+            let base = b.get("baseVersion").and_then(|v| v.as_i64()).unwrap_or_else(|| p["baseVersion"].as_i64().unwrap_or(0));
+            if version != base && !forzar {
+                return Err(ApiError::new(StatusCode::CONFLICT, "La memoria cambió después de generar esta propuesta. Revísala y confirma para reemplazar.").con_extra(json!({ "version": version, "requiereConfirmar": true })));
+            }
+            (editado.unwrap_or_else(|| p["contenidoPropuesto"].as_str().unwrap_or("").to_string()), None)
+        }
+    };
     if contenido.chars().count() > 30_000 {
         return Err(ApiError::bad_request("La memoria no puede superar los 30.000 caracteres"));
     }
-    let forzar = b.get("forzar").and_then(|v| v.as_bool()).unwrap_or(false);
-    let mut tx = st.pool.begin().await?;
-    let version: i64 = sqlx::query_scalar::<_, i32>(r#"SELECT version FROM "ProyectoMemoria" WHERE "solucionId" = $1 FOR UPDATE"#).bind(&id).fetch_optional(&mut *tx).await?.map(|v| v as i64).unwrap_or(0);
-    if version != p["baseVersion"].as_i64().unwrap_or(0) && !forzar {
-        return Err(ApiError::new(StatusCode::CONFLICT, "La memoria cambió después de generar esta propuesta. Revísala y confirma para reemplazar.").con_extra(json!({ "version": version, "requiereConfirmar": true })));
+    let mut nueva = version;
+    if contenido != actual {
+        nueva += 1;
+        let nota = p["fuente"].as_str().filter(|f| !f.is_empty()).or(p["resumenCambios"].as_str()).unwrap_or("");
+        memoria_auto::escribir_version(&mut tx, &id, nueva, &contenido, "IA", &format!("Aprobada por {}", u.nombre), nota, hechas.map(|h| json!(h))).await?;
     }
-    let nueva = version + 1;
-    sqlx::query(r#"INSERT INTO "ProyectoMemoriaVersion" ("solucionId", version, contenido, origen, autor, nota) VALUES ($1, $2::int, $3, 'IA', $4, $5)"#)
-        .bind(&id)
-        .bind(nueva)
-        .bind(&contenido)
-        .bind(format!("Aprobada por {}", u.nombre))
-        .bind(Some(p["resumenCambios"].as_str().unwrap_or("").chars().take(200).collect::<String>()).filter(|x| !x.is_empty()))
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(
-        r#"INSERT INTO "ProyectoMemoria" ("solucionId", contenido, version, "actualizadoPor", "updatedAt") VALUES ($1, $2, $3::int, $4, NOW())
-           ON CONFLICT ("solucionId") DO UPDATE SET contenido = $2, version = $3::int, "actualizadoPor" = $4, "updatedAt" = NOW()"#,
-    )
-    .bind(&id)
-    .bind(&contenido)
-    .bind(nueva)
-    .bind(&u.nombre)
-    .execute(&mut *tx)
-    .await?;
     sqlx::query(r#"UPDATE "ProyectoMemoriaPropuesta" SET estado = 'APROBADA', "resueltaEn" = NOW(), "resueltaPor" = $2 WHERE id = $1"#).bind(&pid).bind(&u.nombre).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(json!({ "ok": true, "version": nueva })))

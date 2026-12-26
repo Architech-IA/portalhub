@@ -131,6 +131,7 @@ async fn main() {
     } else {
         motor::dev::iniciar_limpieza();
         routes::impacto::cambios::iniciar_linea_base(state.clone());
+        routes::proyectos::iniciar_memoria(state.clone());
         // Una prueba del probador vive en este proceso: si el servicio se reinició a mitad, queda "probando" para siempre.
         match sqlx::query(r#"UPDATE "ProbadorVisual" SET estado = 'error', informe = '{"error":"La prueba se interrumpió porque el servicio se reinició. Se puede relanzar."}'::jsonb, "updatedAt" = NOW() WHERE estado = 'probando'"#)
             .execute(&state.pool)
