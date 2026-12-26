@@ -138,6 +138,17 @@ fn texto_para_compactar(tramo: &[Value]) -> String {
 }
 
 /// Reemplaza lo hecho en la respuesta en curso (entre `desde` y el corte) por un resumen. Devuelve cuántos mensajes quitó.
+/// Milisegundos desde 1970 (hora de cada acción para el progreso en vivo).
+fn epoch_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// Deja en el mensaje de la IA lo que lleva hecho y lo que está haciendo ahora, para que la pantalla lo muestre mientras trabaja.
+async fn guardar_progreso(st: &AppState, mensaje: &str, herramientas: &[Value], actual: Option<Value>, uso: &llm::Uso) {
+    let meta = json!({ "progreso": herramientas, "actual": actual, "usoParcial": { "promptTokens": uso.prompt, "cachedTokens": uso.cached, "completionTokens": uso.completion } });
+    let _ = exec(&st.pool, r#"UPDATE "ProyectoMensaje" SET metadata = $2::jsonb, "updatedAt" = NOW() WHERE id = $1 AND estado = 'GENERANDO'"#, &[B::T(mensaje.to_string()), B::T(meta.to_string())]).await;
+}
+
 async fn compactar_conversacion(st: &AppState, conv: &mut Vec<Value>, desde: usize, sesion: &str) -> Result<usize, String> {
     let Some(corte) = corte_para_compactar(conv, desde, CONSERVAR_AL_COMPACTAR) else { return Ok(0) };
     let material = texto_para_compactar(&conv[desde..corte]);
@@ -1807,12 +1818,13 @@ async fn generar_respuesta(st: AppState, sesion_id: String, mensaje_asistente_id
                 for ll in &llamadas {
                     let nombre = ll.pointer("/function/name").and_then(|n| n.as_str()).unwrap_or("");
                     let args = ll.pointer("/function/arguments").and_then(|n| n.as_str()).unwrap_or("");
+                    guardar_progreso(&st, &mensaje_asistente_id, &herramientas, Some(json!({ "nombre": nombre, "args": args.chars().take(200).collect::<String>(), "chars": 0, "t": epoch_ms() })), &uso).await;
                     let res = ejecutar_herramienta(&st, nombre, args, &CtxHerr { solucion_id: &solucion_id, sesion_id: &sesion_id, usuario_id: &usuario_id, fase: fase_sesion.as_deref(), uso_web: &uso_web, puede_escribir, desarrollo: dev_ok }).await;
-                    herramientas.push(json!({ "nombre": nombre, "args": args.chars().take(200).collect::<String>(), "chars": res.chars().count() }));
+                    herramientas.push(json!({ "nombre": nombre, "args": args.chars().take(200).collect::<String>(), "chars": res.chars().count(), "t": epoch_ms() }));
                     anotar_documento(&mut documentos, nombre, args, &res, fase_sesion.as_deref());
                     conversacion.push(json!({ "role": "tool", "tool_call_id": ll["id"], "content": res }));
                 }
-                let _ = exec(&st.pool, r#"UPDATE "ProyectoMensaje" SET metadata = $2::jsonb, "updatedAt" = NOW() WHERE id = $1"#, &[B::T(mensaje_asistente_id.clone()), B::T(json!({ "progreso": herramientas, "usoParcial": { "promptTokens": uso.prompt, "cachedTokens": uso.cached, "completionTokens": uso.completion } }).to_string())]).await;
+                guardar_progreso(&st, &mensaje_asistente_id, &herramientas, None, &uso).await;
                 ronda += 1;
                 continue;
             }
