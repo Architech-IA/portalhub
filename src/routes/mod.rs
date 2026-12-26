@@ -22,6 +22,7 @@ pub mod gateway;
 pub mod aichat;
 pub mod backlog;
 pub mod catalogos;
+pub mod demo_gate;
 pub mod demos_catalogo;
 pub mod infra_demos;
 pub mod central;
@@ -65,6 +66,7 @@ pub fn router() -> Router<AppState> {
         .merge(aichat::router())
         .merge(catalogos::router())
         .merge(demos_catalogo::router())
+        .merge(demo_gate::router())
         .merge(infra_demos::router())
         .merge(prospecting::router())
         .merge(backlog::router())
