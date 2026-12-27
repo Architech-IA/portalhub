@@ -14,8 +14,9 @@ fn txt(v: &Value, n: usize) -> String {
     v.as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(n).collect()
 }
 
-fn porcentajes(b: &Value) -> [f64; 4] {
-    ["administrativos", "imprevistos", "ganancia", "iva"].map(|k| num(&b[k], 500.0))
+fn porcentajes(b: &Value) -> [f64; 5] {
+    // La comisión es una parte del ingreso, por eso no puede llegar al 100 %.
+    ["administrativos", "imprevistos", "ganancia", "iva", "comision"].map(|k| num(&b[k], if k == "comision" { 90.0 } else { 500.0 }))
 }
 
 fn limpiar_tarifas(b: &Value) -> Result<Value, String> {
@@ -36,8 +37,8 @@ fn limpiar_tarifas(b: &Value) -> Result<Value, String> {
     if roles.is_empty() {
         return Err("Agrega al menos un rol con su tarifa por hora".into());
     }
-    let [a, i, g, v] = porcentajes(b);
-    Ok(json!({ "roles": roles, "administrativos": a, "imprevistos": i, "ganancia": g, "iva": v }))
+    let [a, i, g, v, com] = porcentajes(b);
+    Ok(json!({ "roles": roles, "administrativos": a, "imprevistos": i, "ganancia": g, "iva": v, "comision": com }))
 }
 
 fn limpiar_costos(b: &Value) -> Value {
@@ -50,11 +51,11 @@ fn limpiar_costos(b: &Value) -> Value {
     let gastos: Vec<Value> = b["gastos"].as_array().into_iter().flatten().take(MAX_FILAS)
         .map(|g| json!({ "concepto": txt(&g["concepto"], 160), "valor": num(&g["valor"], 1e12), "desde": desde(g) }))
         .filter(|g| g["concepto"] != "" || g["valor"].as_f64() > Some(0.0)).collect();
-    let [a, i, g, v] = porcentajes(b);
-    json!({ "partidas": partidas, "gastos": gastos, "planes": planes, "administrativos": a, "imprevistos": i, "ganancia": g, "iva": v })
+    let [a, i, g, v, com] = porcentajes(b);
+    json!({ "partidas": partidas, "gastos": gastos, "planes": planes, "administrativos": a, "imprevistos": i, "ganancia": g, "iva": v, "comision": com })
 }
 
-/// costo = (horas × tarifa + gastos) + gastos administrativos + imprevistos, ambos sobre ese costo directo · precio = costo + ganancia sobre el costo · total = precio + IVA. Pesos enteros.
+/// costo = (horas × tarifa + gastos) + gastos administrativos + imprevistos, ambos sobre ese costo directo, + comisión sobre el ingreso · precio = costo + ganancia sobre el costo · total = precio + IVA. Pesos enteros.
 fn calcular(d: &Value) -> Value {
     let mut c = cuenta(d, None);
     c["planes"] = (0..d["planes"].as_array().map_or(0, Vec::len)).map(|i| cuenta(d, Some(i))).collect();
@@ -68,20 +69,23 @@ fn cuenta(d: &Value, plan: Option<usize>) -> Value {
     let horas = suma("partidas", &|p| num(&p["horas"], f64::MAX));
     let mano = suma("partidas", &|p| (num(&p["horas"], f64::MAX) * num(&p["tarifa"], f64::MAX)).round());
     let gastos = suma("gastos", &|g| num(&g["valor"], f64::MAX).round());
-    let [a, i, g, v] = porcentajes(d);
+    let [a, i, g, v, com] = porcentajes(d);
     let administrativos = ((mano + gastos) * a / 100.0).round();
     let imprevistos = ((mano + gastos) * i / 100.0).round();
-    let costo = mano + gastos + administrativos + imprevistos;
-    let (precio, ganancia) = match plan {
-        Some(i) => { let p = num(&d["planes"][i]["precio"], f64::MAX).round(); (p, p - costo) }
-        None => { let u = (costo * g / 100.0).round(); (costo + u, u) }
+    let base = mano + gastos + administrativos + imprevistos;
+    let precio = match plan {
+        Some(i) => num(&d["planes"][i]["precio"], f64::MAX).round(),
+        None => ((base + (base * g / 100.0).round()) / (1.0 - com / 100.0)).round(),
     };
+    let comision = (precio * com / 100.0).round();
+    let costo = base + comision;
+    let ganancia = precio - costo;
     let iva = (precio * v / 100.0).round();
-    json!({ "horas": horas, "manoObra": mano, "gastos": gastos, "administrativos": administrativos, "imprevistos": imprevistos, "costo": costo, "ganancia": ganancia, "precio": precio, "iva": iva, "total": precio + iva })
+    json!({ "horas": horas, "manoObra": mano, "gastos": gastos, "administrativos": administrativos, "imprevistos": imprevistos, "comision": comision, "costo": costo, "ganancia": ganancia, "precio": precio, "iva": iva, "total": precio + iva })
 }
 
 async fn tarifas(st: &AppState) -> Result<Value, ApiError> {
-    Ok(fetch_json_opt(&st.pool, r#"SELECT datos FROM "CostoTarifas" ORDER BY id DESC LIMIT 1"#, &[]).await?.unwrap_or_else(|| json!({ "roles": [], "administrativos": 0, "imprevistos": 0, "ganancia": 0, "iva": 0 })))
+    Ok(fetch_json_opt(&st.pool, r#"SELECT datos FROM "CostoTarifas" ORDER BY id DESC LIMIT 1"#, &[]).await?.unwrap_or_else(|| json!({ "roles": [], "administrativos": 0, "imprevistos": 0, "ganancia": 0, "iva": 0, "comision": 0 })))
 }
 
 async fn es_admin(st: &AppState, u: &Usuario) -> Result<bool, ApiError> {
@@ -232,7 +236,7 @@ mod pruebas {
     #[test]
     fn la_cuenta_sale_igual_que_a_mano() {
         let c = calcular(&json!({ "partidas": [{ "horas": 60, "tarifa": 80000 }, { "horas": 40, "tarifa": 80000 }], "gastos": [{ "valor": 1000000 }], "imprevistos": 15, "ganancia": 20, "iva": 19 }));
-        assert_eq!(c, json!({ "horas": 100.0, "manoObra": 8000000.0, "gastos": 1000000.0, "administrativos": 0.0, "imprevistos": 1350000.0, "costo": 10350000.0, "ganancia": 2070000.0, "precio": 12420000.0, "iva": 2359800.0, "total": 14779800.0, "planes": [] }));
+        assert_eq!(c, json!({ "horas": 100.0, "manoObra": 8000000.0, "gastos": 1000000.0, "administrativos": 0.0, "imprevistos": 1350000.0, "comision": 0.0, "costo": 10350000.0, "ganancia": 2070000.0, "precio": 12420000.0, "iva": 2359800.0, "total": 14779800.0, "planes": [] }));
         let c = calcular(&json!({ "partidas": [{ "horas": 100, "tarifa": 80000 }], "gastos": [{ "valor": 1000000 }], "administrativos": 10, "imprevistos": 15, "ganancia": 20 }));
         assert_eq!((&c["administrativos"], &c["costo"], &c["precio"]), (&json!(900000.0), &json!(11250000.0), &json!(13500000.0)));
         assert_eq!(calcular(&Value::Null)["total"], 0.0);
@@ -253,6 +257,15 @@ mod pruebas {
         let c = calcular(&d);
         assert_eq!((&c["planes"][0]["costo"], &c["planes"][0]["ganancia"]), (&json!(550000.0), &json!(-50000.0)));
         assert_eq!((&c["planes"][1]["costo"], &c["planes"][1]["ganancia"]), (&json!(1320000.0), &json!(1680000.0)));
+    }
+
+    #[test]
+    fn la_comision_sale_del_ingreso() {
+        let d = json!({ "planes": [{ "nombre": "Único", "precio": 2000000 }], "partidas": [{ "horas": 9, "tarifa": 100000 }], "comision": 10 });
+        let c = calcular(&d);
+        assert_eq!((&c["planes"][0]["comision"], &c["planes"][0]["costo"], &c["planes"][0]["ganancia"]), (&json!(200000.0), &json!(1100000.0), &json!(900000.0)));
+        assert_eq!((&c["precio"], &c["comision"], &c["ganancia"]), (&json!(1000000.0), &json!(100000.0), &json!(0.0)));
+        assert_eq!(limpiar_costos(&json!({ "comision": 100 }))["comision"], 90.0);
     }
 
     #[test]
