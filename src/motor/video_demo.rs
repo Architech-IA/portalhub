@@ -184,7 +184,7 @@ pub async fn lanzar(st: &AppState, id: &str) -> Result<(), String> {
 async fn generar(st: &AppState, id: &str, fila: &Value) -> Result<i64, String> {
     let dir = carpeta(id);
     tokio::fs::create_dir_all(&dir).await.map_err(|e| format!("No se pudo crear la carpeta del video: {e}"))?;
-    let guion = if let Some(d) = fila["desde"].as_str() {
+    let mut guion = if let Some(d) = fila["desde"].as_str() {
         // Mismo recorrido, otros textos u opciones: se reutilizan las tomas del video anterior.
         progreso(st, id, "Reutilizando las tomas…").await;
         let mut l = tokio::fs::read_dir(carpeta(d)).await.map_err(|_| "Ya no están las tomas del video anterior: crea uno nuevo.")?;
@@ -205,6 +205,7 @@ async fn generar(st: &AppState, id: &str, fila: &Value) -> Result<i64, String> {
         exec(&st.pool, r#"UPDATE "VideoDemo" SET guion = $2 WHERE id = $1"#, &[B::T(id.into()), B::J(g.clone())]).await.map_err(|e| e.to_string())?;
         g
     };
+    guion["fuentes"] = fuentes_de(st, fila["solucionId"].as_str().unwrap_or_default()).await;
     tokio::fs::write(dir.join("guion.json"), guion.to_string()).await.map_err(|e| e.to_string())?;
     progreso(st, id, "Armando el video…").await;
     let mut hijo = tokio::process::Command::new(super::dev::node_bin())
@@ -226,6 +227,30 @@ async fn generar(st: &AppState, id: &str, fila: &Value) -> Result<i64, String> {
         return Err(format!("No se pudo armar el video: {}", String::from_utf8_lossy(&fin.stderr).lines().next().unwrap_or("sin detalle")));
     }
     Ok(tokio::fs::metadata(dir.join("video.mp4")).await.map_err(|_| "El armador terminó sin dejar el video.")?.len() as i64)
+}
+
+/// Los textos del video usan la tipografía de «Estilo visual»: importada (su archivo) o de Google (por nombre). Sin estilo, el video usa la suya.
+async fn fuentes_de(st: &AppState, sol: &str) -> Value {
+    let Ok(Some(css)) = crate::util::fetch_text_opt(&st.pool, r#"SELECT codigo FROM "ProyectoEstilo" WHERE "solucionId" = $1"#, &[B::T(sol.into())]).await else { return Value::Null };
+    let mut r = json!({});
+    for rol in ["titulo", "cuerpo"] {
+        let Some(familia) = familia_en(&css, rol) else { continue };
+        let archivos = fetch_json_opt(
+            &st.pool,
+            r#"SELECT jsonb_agg(jsonb_build_object('url', 'http://127.0.0.1:3100/api/publico/fuentes/' || id || '.' || formato, 'peso', peso)) FROM "ProyectoFuente" WHERE "solucionId" = $1 AND familia = $2 AND NOT cursiva AND position(id in $3) > 0"#,
+            &[B::T(sol.into()), B::T(familia.into()), B::T(css.clone())],
+        )
+        .await
+        .ok()
+        .flatten();
+        r[rol] = json!({ "familia": familia, "archivos": archivos });
+    }
+    r
+}
+
+/// Nombre de la familia en `--fuente-<rol>:'Nombre'`.
+fn familia_en<'a>(css: &'a str, rol: &str) -> Option<&'a str> {
+    css.split_once(&format!("--fuente-{rol}:'"))?.1.split_once('\'').map(|x| x.0).filter(|f| !f.is_empty())
 }
 
 struct Grabador {
@@ -365,6 +390,12 @@ mod pruebas {
     fn grabado() -> Value {
         json!({ "marca": { "acentos": ["#112233"] }, "tomas": [
             { "id": 1, "bloques": [{ "x": 1, "y": 2, "w": 300, "h": 40, "texto": "a" }] }, { "id": 2, "bloques": [] } ] })
+    }
+
+    #[test]
+    fn la_letra_sale_del_estilo_guardado() {
+        let css = ":root{--texto:#fff;--fuente-titulo:'Space Grotesk',sans-serif;--fuente-cuerpo:'DM Sans',sans-serif}";
+        assert_eq!((familia_en(css, "titulo"), familia_en(css, "cuerpo"), familia_en(css, "otra")), (Some("Space Grotesk"), Some("DM Sans"), None));
     }
 
     #[test]

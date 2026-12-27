@@ -250,6 +250,23 @@ pub(super) fn requeridos_de_fase(plantilla: &str, fase: &str) -> Vec<Value> {
     lista(plantilla_por_codigo(plantilla)).iter().find(|f| f["clave"] == fase).and_then(|f| f["requeridos"].as_array().cloned()).unwrap_or_default()
 }
 
+/// Documentos de la fase con la clave que piden las herramientas de escritura: una línea por documento.
+pub(super) fn claves_de_documentos(plantilla: &str, fase: &str) -> String {
+    let l = requeridos_de_fase(plantilla, fase);
+    l.iter().filter(|r| r["verifica"]["tipo"] == "documento_fase").map(|r| format!("- entregable=\"{}\" → «{}»", r["clave"].as_str().unwrap_or(""), r["titulo"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n")
+}
+
+/// Lo que una sesión abierta desde una actividad necesita saber: qué se pide y en qué documento se guarda.
+pub(super) fn encargo_de_actividad(plantilla: &str, fase: &str, actividad: &str) -> Option<String> {
+    let act = lista(plantilla_por_codigo(plantilla)).iter().find(|f| f["clave"] == fase)?["actividades"].as_array()?.iter().find(|a| a["clave"] == actividad)?.clone();
+    let mut t = format!("ACTIVIDAD DE ESTA SESIÓN: «{}». {}", act["titulo"].as_str().unwrap_or(""), act["descripcion"].as_str().unwrap_or(""));
+    let clave = entregable_de_actividad(plantilla, fase, &act);
+    if let Some(r) = requeridos_de_fase(plantilla, fase).into_iter().find(|r| Some(r["clave"].as_str().unwrap_or("")) == clave.as_deref() && r["verifica"]["tipo"] == "documento_fase") {
+        t.push_str(&format!("\nSu resultado es el documento «{}»: guárdalo con entregable=\"{}\". {}", r["titulo"].as_str().unwrap_or(""), r["clave"].as_str().unwrap_or(""), r["ayuda"].as_str().unwrap_or("")));
+    }
+    Some(t)
+}
+
 /// Título de la primera actividad creada de la fase, ligada a este entregable, que todavía no está hecha (ni cancelada).
 fn actividad_pendiente(ctx: &Value, fase: &str, clave: &str) -> Option<String> {
     let pl = ctx["plantilla"].as_str()?;
@@ -1762,6 +1779,17 @@ async fn prd_version(State(st): State<AppState>, _se: Session, Path((id, version
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn la_sesion_de_una_actividad_sabe_donde_guardar() {
+        let t = encargo_de_actividad("PROYECTO_COMPLETO", "propuesta", "estimacion").unwrap();
+        assert!(t.contains("Estimar esfuerzo y costo") && t.contains("entregable=\"estimacion\"") && t.contains("Documentar riesgos asociados"), "{t}");
+        // La ficha del cliente no es un documento: no se ofrece una clave para escribirla
+        assert!(!encargo_de_actividad("PROYECTO_COMPLETO", "propuesta", "completar_ficha").unwrap().contains("entregable="));
+        assert!(encargo_de_actividad("PROYECTO_COMPLETO", "propuesta", "no_existe").is_none());
+        let c = claves_de_documentos("PROYECTO_COMPLETO", "propuesta");
+        assert!(c.contains("riesgos_asociados") && c.contains("propuesta_comercial") && !c.contains("video_demo"), "{c}");
+    }
 
     #[test]
     fn la_plantilla_base_es_coherente() {

@@ -6,6 +6,7 @@ const FORMATOS = {
   cuadrado: { W: 1080, H: 1080, v: [54, 262, 972, 740], ty: 92, ts: 54, tl: 2, ss: 28, sl: 1, m: 980, g: 76 },
 }
 const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), eo = x => 1 - (1 - cl(x)) ** 3, eio = x => { x = cl(x); return x < .5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2 }
+let FT = '', FC = '' // familias de la demo para títulos y textos
 const F = 'Inter,"Liberation Sans",sans-serif'
 const cv = document.createElement('canvas'), g = cv.getContext('2d', { alpha: false })
 let G, L, W, H, DUR, C, IMG = {}, LOGO, ESC = [], INI, FIN, AAC
@@ -23,7 +24,7 @@ function paleta(oscuro, acento) {
 }
 
 // ── Texto ──
-const fuente = (s, w) => { g.font = `${w} ${s}px ${F}`; g.letterSpacing = w > 500 ? -s * .02 + 'px' : '0px' }
+const fuente = (s, w) => { g.font = `${w} ${s}px ${w > 500 ? FT : FC}${F}`; g.letterSpacing = w > 500 ? -s * .02 + 'px' : '0px' }
 function partir(t, s, w, ancho) { fuente(s, w); const o = []; let l = ''; for (const p of String(t).split(/\s+/).filter(Boolean)) { const n = l ? l + ' ' + p : p; if (l && g.measureText(n).width > ancho) { o.push(l); l = p } else l = n } if (l) o.push(l); return o }
 function ajustar(t, s, w, ancho, max) { let l = partir(t, s, w, ancho); while (s > 20 && (l.length > max || l.some(x => (fuente(s, w), g.measureText(x).width > ancho)))) { s -= 2; l = partir(t, s, w, ancho) } return { s, w, l, alto: l.length * s * 1.16 } }
 /** Título palabra por palabra; `y` es la línea base de la primera línea. */
@@ -172,10 +173,11 @@ function mp4(V, A, vd, ad) {
   return une([ftyp, mk(ftyp.length + len + 8), Uint8Array.from(n4(data.length + 8)), u8('mdat'), data])
 }
 
-async function cargar({ guion, marca, tomas }) {
+async function cargar({ guion, marca, tomas, letras = [] }) {
   G = guion; L = FORMATOS[G.formato] ?? FORMATOS.horizontal; W = cv.width = L.W; H = cv.height = L.H; DUR = G.duracion; g.imageSmoothingQuality = 'high'
   C = paleta(G.oscuro, G.acento)
   for (const [w, f] of [[400, 'inter-400'], [500, 'inter-400'], [600, 'inter-600']]) { const x = new FontFace('Inter', `url(/${f}.woff2)`, { weight: String(w) }); await x.load(); document.fonts.add(x) }
+  for (const l of letras) try { const x = new FontFace('Demo-' + l.rol, `url(/t/${l.n})`, { weight: l.peso }); await x.load(); document.fonts.add(x); if (l.rol === 'titulo') FT = 'Demo-titulo,'; else FC = 'Demo-cuerpo,' } catch { /* se queda con Inter */ }
   const usadas = new Set(G.escenas.flatMap(e => e.tomas.map(t => t.id)))
   await Promise.all(tomas.filter(t => usadas.has(t.id)).map(async t => { IMG[t.id] = { ...t, im: await createImageBitmap(await (await fetch(`/t/t${t.id}.jpg`)).blob()) } }))
   if (marca.logo) { const i = new Image(); i.src = marca.logo; try { await i.decode(); const k = document.createElement('canvas'), q = 400 / Math.max(i.width || 400, i.height || 400); k.width = (i.width || 400) * q; k.height = (i.height || 400) * q; k.getContext('2d').drawImage(i, 0, 0, k.width, k.height); LOGO = k } catch { LOGO = null } }

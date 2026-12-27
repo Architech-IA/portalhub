@@ -63,7 +63,7 @@ async fn requerido(st: &AppState, id: &str, fase: &str, clave: &str) -> Result<V
     let r = crate::routes::fases::requeridos_de_fase(&plantilla, fase)
         .into_iter()
         .find(|r| r["clave"] == clave)
-        .ok_or_else(|| ApiError::bad_request("Ese entregable no existe en esa fase"))?;
+        .ok_or_else(|| ApiError::bad_request(format!("Ese entregable no existe en esa fase. Los documentos de la fase son:\n{}", crate::routes::fases::claves_de_documentos(&plantilla, fase))))?;
     if r["verifica"]["tipo"] != "documento_fase" {
         return Err(ApiError::bad_request("Este entregable no es un documento del portal"));
     }

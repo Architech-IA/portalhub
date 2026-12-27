@@ -13,7 +13,7 @@ const VW = 1280, VH = 720
   const host = new URL(base).host
   const b = await chromium.launch({ headless: true, executablePath: EXE, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'] })
   const ctx = await b.newContext({ viewport: { width: VW, height: VH }, deviceScaleFactor: 2, locale: 'es-CO', timezoneId: 'America/Bogota', serviceWorkers: 'block' })
-  await ctx.route('**/*', r => { const u = r.request().url(); let h = ''; try { h = new URL(u).host } catch { /* data: */ } return h === host || h === "fonts.googleapis.com" || h === "fonts.gstatic.com" || u.startsWith('data:') || u.startsWith('blob:') ? r.continue() : r.abort() })
+  await ctx.route('**/*', r => { const u = r.request().url(); let h = ''; try { h = new URL(u).host } catch { /* data: */ } return h === host || h === "fonts.googleapis.com" || h === "fonts.gstatic.com" || u.startsWith("https://portal.architechia.co/api/publico/fuentes/") || u.startsWith('data:') || u.startsWith('blob:') ? r.continue() : r.abort() })
   const page = await ctx.newPage()
   page.setDefaultTimeout(8000)
   page.on('dialog', d => d.accept().catch(() => {}))

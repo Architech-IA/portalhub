@@ -5,6 +5,24 @@ const fs = require('fs'), path = require('path')
 const dir = process.argv[2], solo = process.argv.slice(3).map(Number)
 const RUTA = '/root/.cache/ms-playwright'
 const EXE = RUTA + '/' + fs.readdirSync(RUTA).filter(d => d.startsWith('chromium-')).sort().pop() + '/chrome-linux64/chrome'
+// La tipografía de la demo se baja antes de abrir el navegador, que no sale a internet. Si algo falla, el video usa Inter.
+const AG = { 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' }
+const bajar = async u => { const r = await fetch(u, { headers: AG, signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error(`${r.status} ${u}`); return Buffer.from(await r.arrayBuffer()) }
+async function fuentes(f) {
+  const sale = []
+  for (const rol of ['titulo', 'cuerpo']) {
+    if (!f?.[rol]?.familia) continue
+    try {
+      let l = f[rol].archivos
+      if (!l?.length) {
+        const css = String(await bajar(`https://fonts.googleapis.com/css2?family=${encodeURIComponent(f[rol].familia)}:wght@400;500;600`))
+        l = [...css.matchAll(/\/\* latin \*\/\s*@font-face\s*{([^}]*)}/g)].map(m => ({ peso: /font-weight:\s*([\d ]+)/.exec(m[1])[1].trim(), url: /url\((https:\/\/fonts\.gstatic\.com\/[^)]+)\)/.exec(m[1])[1] }))
+      }
+      for (const [i, a] of l.entries()) { const n = `fuente-${rol}-${i}`; fs.writeFileSync(path.join(dir, n), await bajar(a.url)); sale.push({ rol, n, peso: a.peso }) }
+    } catch (e) { console.error('Tipografía: ' + e.message) }
+  }
+  return sale
+}
 ;(async () => {
   const guion = JSON.parse(fs.readFileSync(path.join(dir, 'guion.json'), 'utf8'))
   const { marca, tomas } = JSON.parse(fs.readFileSync(path.join(dir, 'tomas.json'), 'utf8'))
@@ -21,7 +39,7 @@ const EXE = RUTA + '/' + fs.readdirSync(RUTA).filter(d => d.startsWith('chromium
   const tmp = path.join(dir, 'video.tmp.mp4'), fd = fs.openSync(tmp, 'w')
   await p.exposeFunction('trozo', s => { fs.writeSync(fd, Buffer.from(s, 'base64')) })
   await p.exposeFunction('avance', n => { process.stdout.write(`PROGRESO ${n}\n`) })
-  await p.evaluate(a => cargar(a), { guion, marca, tomas })
+  await p.evaluate(a => cargar(a), { guion, marca, tomas, letras: await fuentes(guion.fuentes) })
   const foto = async (t, f) => fs.writeFileSync(path.join(dir, f), Buffer.from((await p.evaluate(x => cuadro(x), t)).split(',')[1], 'base64'))
   if (solo.length) for (const t of solo) await foto(t, `c${t}.jpg`)
   else {

@@ -62,6 +62,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}/revision", get(documentos::revision::obtener).post(documentos::revision::iniciar))
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}/revision/responder", post(documentos::revision::responder))
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}/revision/conversar", post(documentos::revision::conversar))
+        .route("/api/proyectos/{id}/tipografias", get(fuentes::listar).post(fuentes::subir))
+        .route("/api/proyectos/{id}/tipografias/{fid}", delete(fuentes::quitar))
+        .route("/api/publico/fuentes/{archivo}", get(fuentes::publica))
         .route("/api/proyectos/{id}/estilo", get(estilo::obtener).put(estilo::guardar))
         .route("/api/proyectos/tarifas-costo", axum::routing::put(costos::guardar_tarifas))
         .route("/api/proyectos/{id}/costos", get(costos::obtener).put(costos::guardar))
@@ -231,6 +234,7 @@ async fn sesion_visible(st: &AppState, solucion_id: &str, sesion_id: &str, u: &U
 
 mod documentos;
 mod estilo;
+mod fuentes;
 mod costos;
 mod probador;
 mod video;
@@ -1578,15 +1582,18 @@ async fn en_preventa(st: &AppState, se: &Value) -> bool {
 async fn texto_del_rol(st: &AppState, se: &Value) -> Option<String> {
     let fase = se["faseClave"].as_str()?;
     // Una conversación libre ligada a una fase (el asistente de la fase) no tiene rol: solo se le dice de qué fase es.
-    let Some(rol) = se["rol"].as_str() else {
-        return Some(format!("ESTA CONVERSACIÓN ES DEL ASISTENTE DE LA FASE «{fase}» del motor de fases: ayudas con cualquier tema del proyecto, pero lo que se te pida sobre entregables, criterios de la puerta o notas se refiere a esa fase. Para saber en qué fase está el proyecto usa el bloque MOTOR DE FASES del contexto, no el Cronograma."));
-    };
     let plantilla = fetch_text_opt(&st.pool, r#"SELECT plantilla FROM "ProyectoFase" WHERE "solucionId" = $1"#, &[B::T(se["solucionId"].as_str()?.to_string())]).await.ok().flatten()?;
+    let Some(rol) = se["rol"].as_str() else {
+        let base = format!("ESTA CONVERSACIÓN ES DEL ASISTENTE DE LA FASE «{fase}» del motor de fases: ayudas con cualquier tema del proyecto, pero lo que se te pida sobre entregables, criterios de la puerta o notas se refiere a esa fase. Para saber en qué fase está el proyecto usa el bloque MOTOR DE FASES del contexto, no el Cronograma.");
+        let encargo = se["actividadClave"].as_str().and_then(|a| super::fases::encargo_de_actividad(&plantilla, fase, a)).map(|t| format!("\n\n{t}")).unwrap_or_default();
+        return Some(format!("{base}{encargo}\n\nDOCUMENTOS DE LA FASE (clave para proponer_documento y editar_documento):\n{}", super::fases::claves_de_documentos(&plantilla, fase)));
+    };
     let r = super::fases::roles_de_fase(&plantilla, fase).into_iter().find(|r| r["clave"] == rol)?;
     let cierre: Vec<String> = se["cierre"].as_array().map(|a| a.iter().map(|c| format!("- [{}] {}", if c["ok"] == true { "x" } else { " " }, c["texto"].as_str().unwrap_or(""))).collect()).unwrap_or_default();
     let artefactos: Vec<&str> = r["artefactos"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+    let claves = super::fases::claves_de_documentos(&plantilla, fase);
     let entregables = match super::fases::entregables_para_sesion(st, se["solucionId"].as_str()?, fase).await {
-        Some(t) => { let extra = if t.contains("PRD") { " Si el PRD está entre los entregables que faltan: cuando la conversación tenga información suficiente, dile a la persona que pulse «Proponer PRD» en la sesión; así se genera el borrador con esta conversación y queda como propuesta en el artefacto PRD para que ella lo revise y acepte." } else { "" }; format!("\n\nENTREGABLES OBLIGATORIOS PARA CERRAR LA FASE (el sistema los verifica solo; no los das por hechos tú):\n{t}\nTu trabajo en esta sesión es producir o avanzar los entregables que faltan, empezando por los más cercanos al objetivo de tu rol. Al empezar, di cuáles faltan y por cuál vas. Cuando una respuesta tuya sirva para un entregable, dilo (por ejemplo «esto sirve para el entregable X») y señala dónde debe quedar guardado para que el sistema lo reconozca. No inventes datos: si falta información del cliente, pídela.{extra}") }
+        Some(t) => { let extra = if t.contains("PRD") { " Si el PRD está entre los entregables que faltan: cuando la conversación tenga información suficiente, dile a la persona que pulse «Proponer PRD» en la sesión; así se genera el borrador con esta conversación y queda como propuesta en el artefacto PRD para que ella lo revise y acepte." } else { "" }; format!("\n\nENTREGABLES OBLIGATORIOS PARA CERRAR LA FASE (el sistema los verifica solo; no los das por hechos tú):\n{t}\n\nDOCUMENTOS DE LA FASE (clave para proponer_documento y editar_documento):\n{claves}\n\nTu trabajo en esta sesión es producir o avanzar los entregables que faltan, empezando por los más cercanos al objetivo de tu rol. Al empezar, di cuáles faltan y por cuál vas. Cuando una respuesta tuya sirva para un entregable, dilo (por ejemplo «esto sirve para el entregable X») y señala dónde debe quedar guardado para que el sistema lo reconozca. No inventes datos: si falta información del cliente, pídela.{extra}") }
         None => String::new(),
     };
     Some(format!(
