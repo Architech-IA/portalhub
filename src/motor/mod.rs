@@ -17,6 +17,7 @@ pub mod mapa;
 pub mod repo;
 pub mod pruebas;
 pub mod probador_visual;
+pub mod video_demo;
 pub mod diseno_ui;
 pub mod seguridad;
 pub mod spec_export;
@@ -45,6 +46,7 @@ pub fn router(st: AppState) -> Router<AppState> {
         .route("/api/infra/accion", post(infra_accion))
         .route("/api/infra/topes", post(infra_topes))
         .route("/api/probador", post(probador))
+        .route("/api/video", post(video))
         .route("/api/executor/dispatch", post(dispatch))
         .route("/api/executor/dispatch-chain", post(dispatch_chain))
         .route("/api/executor/complete", post(complete))
@@ -465,6 +467,13 @@ fn corto500(e: String) -> String {
 
 async fn probador(State(st): State<AppState>, Json(b): Json<Value>) -> Response {
     match probador_visual::lanzar_demo(&st, b["solucionId"].as_str().unwrap_or(""), b["foco"].as_str().unwrap_or("")).await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => json_err(StatusCode::BAD_REQUEST, corto500(e)),
+    }
+}
+
+async fn video(State(st): State<AppState>, Json(b): Json<Value>) -> Response {
+    match video_demo::lanzar(&st, b["id"].as_str().unwrap_or("")).await {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(e) => json_err(StatusCode::BAD_REQUEST, corto500(e)),
     }

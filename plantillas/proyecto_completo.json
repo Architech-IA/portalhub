@@ -556,12 +556,14 @@
           "entregable": "ficha_cliente_completa"
         },
         {"clave": "riesgos", "titulo": "Documentar riesgos asociados", "tipo": "AGENTE", "area": "Sales & Presales", "backlogType": "DOCUMENTACION", "prioridad": "HIGH", "descripcion": "Escribir en el portal los riesgos del proyecto que se propone: qué puede pasar, probabilidad, impacto, cómo se previene o se atiende y quién responde.", "entregable": "riesgos_asociados"},
+        {"clave": "video_demo", "titulo": "Crear el video de la demo para el cliente", "tipo": "HUMANA", "area": "Sales & Presales", "backlogType": "TASK", "prioridad": "MEDIUM", "descripcion": "Crear un video corto que muestre la demo, con la instrucción y el estilo que se elijan, revisarlo completo y descargarlo para enviarlo con la propuesta.", "entregable": "video_demo"},
         {"clave": "borrador_propuesta", "titulo": "Preparar y revisar la propuesta comercial", "tipo": "AGENTE", "area": "Sales & Presales", "backlogType": "DOCUMENTACION", "prioridad": "HIGH", "descripcion": "Redactar la propuesta comercial en el portal, o importar la que ya existe (Word, PDF o PowerPoint), y dejarla revisada por una persona: resumen ejecutivo, contexto y diagnóstico, alcance, infraestructura, arquitectura, cronograma y oferta económica.", "entregable": "propuesta_comercial"}
       ],
       "entregables": [
         "Estimación de esfuerzo y costo",
         "Ficha del cliente completa",
         "Riesgos asociados",
+        "Video de la demo para el cliente",
         "Propuesta comercial aprobada y enviada al cliente"
       ],
       "puerta": {
@@ -620,7 +622,8 @@
           }
         },
         {"clave": "riesgos_asociados", "titulo": "Riesgos asociados", "formato": "doc", "verifica": {"tipo": "documento_fase"}, "ayuda": "Escribe los riesgos en el portal, impórtalos desde un archivo o pídele un borrador a la IA. De cada riesgo: qué puede pasar, probabilidad, impacto, cómo se previene o se atiende y quién responde."},
-        {"clave": "propuesta_comercial", "titulo": "Propuesta comercial", "formato": "doc", "verifica": {"tipo": "documento_fase"}, "estructura": "## 1. Resumen ejecutivo\n\n## 2. Contexto y diagnóstico inicial\n\n## 3. Alcance de la solución\n\n## 4. Infraestructura de la solución\n\n## 5. Arquitectura y tecnología de la solución\n\n## 6. Cronograma de implementación\n\n## 7. Oferta económica", "ayuda": "Escribe la propuesta en el portal, impórtala desde un archivo o pídele un borrador a la IA. En el mismo documento, un administrador aprueba la versión y su valor, y luego se registra el envío al cliente."}
+        {"clave": "video_demo", "titulo": "Video de la demo para el cliente", "verifica": {"tipo": "video_demo"}, "ayuda": "Describe qué debe contar y elige duración, formato, fondo, música y color. La IA recorre la demo publicada y arma el video. Si este proyecto no lleva video, marca la actividad como hecha."},
+        {"clave": "propuesta_comercial", "titulo": "Propuesta comercial", "formato": "doc", "verifica": {"tipo": "documento_fase"}, "estructura": "## 1. Resumen ejecutivo\n\n## 2. Contexto y diagnóstico inicial\n\n## 3. Alcance de la solución\n\n## 4. Infraestructura de la solución\n\n## 5. Arquitectura y tecnología de la solución\n\n## 6. Cronograma de implementación\n\n## 7. Oferta económica", "ayuda": "Escribe la propuesta en el portal, impórtala desde un archivo o pídele un borrador a la IA. En el mismo documento, un administrador aprueba la versión y su valor, y luego se registra el envío al cliente. Incluye qué queda fuera, la forma de pago y las condiciones."}
       ]
     },
     {

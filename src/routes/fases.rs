@@ -264,6 +264,14 @@ fn actividad_pendiente(ctx: &Value, fase: &str, clave: &str) -> Option<String> {
         .map(|a| a["titulo"].as_str().unwrap_or("actividad").to_string())
 }
 
+/// La actividad que produce este entregable ya está hecha.
+fn actividad_hecha(ctx: &Value, fase: &str, clave: &str) -> bool {
+    let pl = ctx["plantilla"].as_str().unwrap_or("");
+    let acts: Vec<Value> = lista(plantilla_por_codigo(pl)).iter().find(|f| f["clave"] == fase).and_then(|f| f["actividades"].as_array().cloned()).unwrap_or_default();
+    let filas = ctx["actividades"].as_array().map(|a| a.as_slice()).unwrap_or(&[]);
+    acts.iter().filter(|a| entregable_de_actividad(pl, fase, a).as_deref() == Some(clave)).any(|a| filas.iter().any(|x| x["fase"] == fase && x["clave"] == a["clave"] && x["status"] == "DONE"))
+}
+
 /// Qué falta para dar por enviada la propuesta comercial: aprobar la versión actual con su valor y registrar su envío.
 fn envio_propuesta(ctx: &Value) -> (bool, String) {
     let dinero = |x: &Value| format!("${}", super::orion::miles_es(x["valor"].as_f64().unwrap_or(0.0)));
@@ -391,6 +399,13 @@ fn evaluar_requerido(r: &Value, lead_status: &str, ctx: &Value, fase: &str) -> V
             Some("error") => (false, "El probador visual no pudo terminar: vuelve a lanzarlo".into()),
             _ => (false, "La demo todavía no se probó con el probador visual".into()),
         },
+        // No todos los proyectos llevan video: cerrar la actividad sin crearlo también cumple
+        "video_demo" => match ctx["videos"].as_i64().unwrap_or(0) {
+            0 if actividad_hecha(ctx, fase, clave) => (true, "Este proyecto no lleva video de la demo".into()),
+            0 => (false, "Falta crear el video. Si este proyecto no lo lleva, marca la actividad como hecha".into()),
+            1 => (true, "Video listo para enviar".into()),
+            n => (true, format!("Video listo para enviar ({n} versiones)")),
+        },
         _ => {
             let m = &ctx["manuales"][fase][clave];
             if m["ok"] == true { (true, "Marcado como listo".into()) } else { (false, "Sin marcar".into()) }
@@ -402,7 +417,7 @@ fn evaluar_requerido(r: &Value, lead_status: &str, ctx: &Value, fase: &str) -> V
         _ => (ok, detalle),
     };
     let m = &ctx["manuales"][fase][clave];
-    let es_manual = !matches!(tipo, "reunion_lead" | "documento" | "documento_fase" | "arquitectura" | "propuesta" | "tareas" | "despliegue" | "probador" | "lead_registrado" | "ficha_cliente" | "ficha_contacto");
+    let es_manual = !matches!(tipo, "reunion_lead" | "documento" | "documento_fase" | "arquitectura" | "propuesta" | "tareas" | "despliegue" | "probador" | "video_demo" | "lead_registrado" | "ficha_cliente" | "ficha_contacto");
     json!({
         "clave": clave, "titulo": r["titulo"], "ayuda": r["ayuda"], "estructura": r["estructura"], "tipo": tipo, "formato": r["formato"].as_str().unwrap_or_else(|| super::plantillas::formato_automatico(tipo)), "ok": ok, "detalle": detalle, "escrito": tipo == "documento_fase" && ctx["docs"][fase][clave]["chars"].as_i64().unwrap_or(0) > 0, "manual": es_manual, "artefacto": artefacto,
         "evidencia": if es_manual { m["evidencia"].clone() } else { Value::Null }, "por": if es_manual { m["por"].clone() } else { Value::Null }, "en": if es_manual { m["en"].clone() } else { Value::Null },
@@ -621,7 +636,7 @@ fn resolver_recursos(fase: &Value, ctx: &Value) -> Vec<Value> {
 async fn contexto_recursos(st: &AppState, sol: &str, lead_id: Option<&str>) -> Result<Value, ApiError> {
     let s = fetch_json_opt(
         &st.pool,
-        r#"SELECT jsonb_build_object('repositorio', repositorio, 'deployUrl', "deployUrl", 'deployStatus', "deployStatus", 'demoUrl', "demoUrl", 'probador', (SELECT estado FROM "ProbadorVisual" WHERE "solucionId" = $1), 'prd', prd, 'diseno', "disenoTecnico", 'plan', "planEjecucion", 'arquitectura', arquitectura,
+        r#"SELECT jsonb_build_object('repositorio', repositorio, 'deployUrl', "deployUrl", 'deployStatus', "deployStatus", 'demoUrl', "demoUrl", 'probador', (SELECT estado FROM "ProbadorVisual" WHERE "solucionId" = $1), 'videos', (SELECT COUNT(*) FROM "VideoDemo" WHERE "solucionId" = $1 AND estado = 'LISTO'), 'prd', prd, 'diseno', "disenoTecnico", 'plan', "planEjecucion", 'arquitectura', arquitectura,
                   'adjuntos', (SELECT COUNT(*) FROM "ProyectoAdjunto" a WHERE a."solucionId" = $1),
                   'tareas', (SELECT jsonb_build_object('total', COUNT(*), 'hechas', COUNT(*) FILTER (WHERE b.status = 'DONE'), 'enCurso', COUNT(*) FILTER (WHERE b.status = 'IN_PROGRESS'),
                                     'fallidas', COUNT(*) FILTER (WHERE b.status = 'FAILED')) FROM "BacklogItem" b WHERE b."solucionId" = $1))
@@ -631,7 +646,7 @@ async fn contexto_recursos(st: &AppState, sol: &str, lead_id: Option<&str>) -> R
     .await?
     .unwrap_or(Value::Null);
     let mut ctx = json!({
-        "solucionId": sol, "leadId": lead_id, "repositorio": s["repositorio"], "deployUrl": s["deployUrl"], "deployStatus": s["deployStatus"], "demoUrl": s["demoUrl"], "probador": s["probador"],
+        "solucionId": sol, "leadId": lead_id, "repositorio": s["repositorio"], "deployUrl": s["deployUrl"], "deployStatus": s["deployStatus"], "demoUrl": s["demoUrl"], "probador": s["probador"], "videos": s["videos"],
         "adjuntos": s["adjuntos"], "tareas": s["tareas"],
         "arquitecturaNodos": s["arquitectura"].as_str().and_then(|a| serde_json::from_str::<Value>(a).ok()).and_then(|a| a["nodes"].as_array().map(|n| n.len())).unwrap_or(0),
         "entidades": s["diseno"].as_str().and_then(|a| serde_json::from_str::<Value>(a).ok()).and_then(|a| a["entidades"].as_array().map(|n| n.len())).unwrap_or(0),
@@ -1784,6 +1799,16 @@ mod tests {
     }
 
     #[test]
+    fn el_video_se_cumple_con_el_archivo_o_cerrando_la_actividad() {
+        let ver = |videos: i64, status: &str| {
+            let ctx = json!({ "plantilla": "PROYECTO_COMPLETO", "videos": videos, "actividades": [{ "fase": "propuesta", "clave": "video_demo", "status": status }] });
+            requeridos_vista(&ctx, "propuesta", "PROPOSAL_SENT").into_iter().find(|x| x["clave"] == "video_demo").unwrap()["ok"] == true
+        };
+        assert!(!ver(0, "BACKLOG") && ver(0, "DONE") && ver(2, "DONE"));
+        assert!(!ver(1, "BACKLOG"), "con el video listo falta que una persona cierre la actividad");
+    }
+
+    #[test]
     fn el_tipo_decide_la_naturaleza_y_la_plantilla() {
         for (tipo, nat) in [("PROJECT", "COMERCIAL"), ("DEMO", "COMERCIAL"), ("PARTNERSHIP", "COMERCIAL"), ("PRODUCT", "INTERNO"), ("INTERN", "INTERNO"), ("RARO", "COMERCIAL")] {
             assert_eq!(naturaleza_de_tipo(tipo), nat, "{tipo}");
@@ -1946,7 +1971,7 @@ mod tests {
 
     #[test]
     fn cada_fase_exige_al_menos_un_entregable_valido_y_se_evalua() {
-        let tipos = ["reunion_lead", "documento", "documento_fase", "arquitectura", "propuesta", "tareas", "despliegue", "probador", "lead_registrado", "ficha_cliente", "ficha_contacto", "manual"];
+        let tipos = ["reunion_lead", "documento", "documento_fase", "arquitectura", "propuesta", "tareas", "despliegue", "probador", "video_demo", "lead_registrado", "ficha_cliente", "ficha_contacto", "manual"];
         for cod in ["PROYECTO_COMPLETO", "INICIATIVA_INTERNA"] {
             for fase in lista(plantilla_por_codigo(cod)) {
                 let clave = fase["clave"].as_str().unwrap();
@@ -1992,6 +2017,9 @@ mod tests {
         assert!(env(&ctx)["ok"] == true && env(&ctx)["detalle"].as_str().unwrap().contains("$18.000.000"));
         let v = requeridos_vista(&ctx, "diagnostico", "DIAGNOSIS");
         assert!(v.iter().all(|x| x["ok"] == true), "diagnóstico debería cumplirse: {v:?}");
+        let faltan: Vec<Value> = requeridos_vista(&ctx, "propuesta", "PROPOSAL_SENT").into_iter().filter(|x| x["ok"] != true).map(|x| x["clave"].clone()).collect();
+        assert_eq!(faltan, ["video_demo"], "solo falta el video de la demo");
+        ctx["videos"] = json!(1);
         assert!(requeridos_vista(&ctx, "propuesta", "PROPOSAL_SENT").iter().all(|x| x["ok"] == true));
         assert!(requeridos_vista(&ctx, "negociacion", "NEGOTIATION").iter().any(|x| x["ok"] == false), "ACCEPTED debe exigirse para ganar");
         // nivel «básica»: con 5 de 5 esenciales basta aunque falten otros datos; la completa exige los 11
