@@ -69,6 +69,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/proyectos/tarifas-costo", axum::routing::put(costos::guardar_tarifas))
         .route("/api/proyectos/{id}/costos", get(costos::obtener).put(costos::guardar))
         .route("/api/proyectos/{id}/costos/proponer", post(costos::proponer))
+        .route("/api/proyectos/{id}/costos/planes", post(costos::planes))
         .route("/api/proyectos/{id}/probador", get(probador::obtener).post(probador::probar))
         .route("/api/proyectos/{id}/probador/corregir", post(probador::corregir))
         .route("/api/proyectos/{id}/videos", get(video::listar).post(video::crear))
