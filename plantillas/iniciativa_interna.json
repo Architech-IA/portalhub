@@ -203,15 +203,7 @@
           },
           "formato": "doc"
         },
-        {
-          "clave": "beneficio",
-          "titulo": "Beneficio esperado definido",
-          "formato": "enlace",
-          "verifica": {
-            "tipo": "manual"
-          },
-          "ayuda": "Márcalo como listo con una evidencia (enlace o nota) cuando la actividad esté hecha."
-        },
+        {"clave": "beneficio", "titulo": "Beneficio esperado definido", "formato": "doc", "verifica": {"tipo": "documento_fase"}, "ayuda": "Escribe el documento en el portal, impórtalo desde un archivo o pídele un borrador a la IA. Se descarga como Word, PDF, HTML o MD."},
         {
           "clave": "priorizacion",
           "titulo": "Prioridad definida",
@@ -945,15 +937,7 @@
           },
           "ayuda": "Márcalo como listo con una evidencia (enlace o nota) cuando la actividad esté hecha."
         },
-        {
-          "clave": "medicion",
-          "titulo": "Resultado medido contra lo esperado",
-          "ayuda": "Marca el entregable como listo y deja el enlace a donde vive (Drive u otro sitio).",
-          "verifica": {
-            "tipo": "manual"
-          },
-          "formato": "enlace"
-        },
+        {"clave": "medicion", "titulo": "Resultado medido contra lo esperado", "ayuda": "Escribe el documento en el portal, impórtalo desde un archivo o pídele un borrador a la IA. Se descarga como Word, PDF, HTML o MD.", "verifica": {"tipo": "documento_fase"}, "formato": "doc"},
         {
           "clave": "lecciones",
           "titulo": "Lecciones aprendidas",

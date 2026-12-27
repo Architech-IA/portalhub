@@ -264,6 +264,44 @@ fn actividad_pendiente(ctx: &Value, fase: &str, clave: &str) -> Option<String> {
         .map(|a| a["titulo"].as_str().unwrap_or("actividad").to_string())
 }
 
+/// Qué falta para dar por enviada la propuesta comercial: aprobar la versión actual con su valor y registrar su envío.
+fn envio_propuesta(ctx: &Value) -> (bool, String) {
+    let dinero = |x: &Value| format!("${}", super::orion::miles_es(x["valor"].as_f64().unwrap_or(0.0)));
+    let t = |x: &Value, k: &str| x[k].as_str().unwrap_or("—").to_string();
+    let (e, a) = (&ctx["propuestaEnvio"]["envio"], &ctx["propuestaEnvio"]["aprobacion"]);
+    let actual = ctx["docs"]["propuesta"]["propuesta_comercial"]["version"].as_i64().unwrap_or(0);
+    if e.is_object() {
+        return (true, format!("Versión {} enviada el {} por {} · {} · la registró {} · la aprobó {}", e["version"], t(e, "fecha"), t(e, "canal"), dinero(e), t(e, "por"), t(e, "aprobo")));
+    }
+    if !a.is_object() {
+        return (false, "Falta que un administrador apruebe la propuesta comercial y su valor".into());
+    }
+    if a["version"].as_i64() != Some(actual) {
+        return (false, format!("Se aprobó la versión {}, pero el texto cambió: falta aprobar la versión {actual}", a["version"]));
+    }
+    (false, format!("Versión {actual} aprobada por {} por {}: falta registrar su envío al cliente", t(a, "por"), dinero(a)))
+}
+
+/// Mientras el proyecto está en la fase Propuesta, el módulo de ventas no puede darla por enviada sin un envío registrado desde su documento.
+pub(crate) async fn exigir_envio_registrado(st: &AppState, lead: Option<&str>, antes: Option<&str>, estado: Option<&str>) -> Result<(), ApiError> {
+    let (Some(lead), Some(e)) = (lead, estado) else { return Ok(()) };
+    if antes == Some(e) || !matches!(e, "SENT" | "UNDER_REVIEW" | "ACCEPTED") {
+        return Ok(());
+    }
+    let falta = fetch_text_opt(
+        &st.pool,
+        r#"SELECT s.id FROM "Solucion" s JOIN "ProyectoFase" f ON f."solucionId" = s.id
+            WHERE s."leadId" = $1 AND f.estado = 'EN_CURSO' AND f."faseActual" = 'propuesta' AND f.plantilla = 'PROYECTO_COMPLETO'
+              AND NOT EXISTS (SELECT 1 FROM "Documento" d WHERE d."solucionId" = s.id AND d."aprobacionId" IS NOT NULL) LIMIT 1"#,
+        &[B::T(lead.into())],
+    )
+    .await?;
+    match falta {
+        Some(_) => Err(ApiError::bad_request("Esta propuesta se aprueba y se registra como enviada desde el proyecto: Oficina › Proyectos › fase Propuesta › documento «Propuesta comercial»")),
+        None => Ok(()),
+    }
+}
+
 /// Evalúa un entregable requerido con lo que el sistema ya sabe (ctx) y lo que una persona marcó a mano (ctx.manuales).
 fn evaluar_requerido(r: &Value, lead_status: &str, ctx: &Value, fase: &str) -> Value {
     let v = &r["verifica"];
@@ -293,7 +331,8 @@ fn evaluar_requerido(r: &Value, lead_status: &str, ctx: &Value, fase: &str) -> V
             let d = &ctx["docs"][fase][clave];
             let n = d["chars"].as_i64().unwrap_or(0);
             let prop = if d["propuesta"] == true { " · la IA dejó una propuesta: ábrelo y revísala" } else { "" };
-            if n > 0 { (true, format!("Documento escrito en el portal ({n} caracteres, versión {}){prop}", d["version"].as_i64().unwrap_or(1))) } else { (false, format!("Documento sin escribir todavía{prop}")) }
+            // La propuesta comercial no termina al escribirla: se cumple cuando se registra el envío de una versión aprobada.
+            if n > 0 && fase == "propuesta" && clave == "propuesta_comercial" { envio_propuesta(ctx) } else if n > 0 { (true, format!("Documento escrito en el portal ({n} caracteres, versión {}){prop}", d["version"].as_i64().unwrap_or(1))) } else { (false, format!("Documento sin escribir todavía{prop}")) }
         }
         "arquitectura" => {
             artefacto = Some("arquitectura");
@@ -365,7 +404,7 @@ fn evaluar_requerido(r: &Value, lead_status: &str, ctx: &Value, fase: &str) -> V
     let m = &ctx["manuales"][fase][clave];
     let es_manual = !matches!(tipo, "reunion_lead" | "documento" | "documento_fase" | "arquitectura" | "propuesta" | "tareas" | "despliegue" | "probador" | "lead_registrado" | "ficha_cliente" | "ficha_contacto");
     json!({
-        "clave": clave, "titulo": r["titulo"], "ayuda": r["ayuda"], "estructura": r["estructura"], "tipo": tipo, "formato": r["formato"].as_str().unwrap_or_else(|| super::plantillas::formato_automatico(tipo)), "ok": ok, "detalle": detalle, "manual": es_manual, "artefacto": artefacto,
+        "clave": clave, "titulo": r["titulo"], "ayuda": r["ayuda"], "estructura": r["estructura"], "tipo": tipo, "formato": r["formato"].as_str().unwrap_or_else(|| super::plantillas::formato_automatico(tipo)), "ok": ok, "detalle": detalle, "escrito": tipo == "documento_fase" && ctx["docs"][fase][clave]["chars"].as_i64().unwrap_or(0) > 0, "manual": es_manual, "artefacto": artefacto,
         "evidencia": if es_manual { m["evidencia"].clone() } else { Value::Null }, "por": if es_manual { m["por"].clone() } else { Value::Null }, "en": if es_manual { m["en"].clone() } else { Value::Null },
     })
 }
@@ -620,6 +659,16 @@ async fn contexto_recursos(st: &AppState, sol: &str, lead_id: Option<&str>) -> R
     for d in docs.as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
         ctx["docs"][d["fase"].as_str().unwrap_or_default()][d["clave"].as_str().unwrap_or_default()] = d.clone();
     }
+    ctx["propuestaEnvio"] = fetch_json(
+        &st.pool,
+        r#"SELECT jsonb_build_object(
+             'aprobacion', (SELECT jsonb_build_object('version', a.version, 'valor', a.valor, 'por', a."aprobadoPorNombre") FROM "PropuestaAprobacion" a
+                             WHERE a."solucionId" = $1 AND a."faseClave" = 'propuesta' AND a."entregableClave" = 'propuesta_comercial' ORDER BY a."createdAt" DESC LIMIT 1),
+             'envio', (SELECT jsonb_build_object('version', d."versionOrigen", 'valor', d."valorPropuesta", 'fecha', to_char(d."enviadoEn" AT TIME ZONE 'America/Bogota', 'YYYY-MM-DD'), 'canal', d.canal, 'por', d."creadoPorNombre", 'aprobo', a."aprobadoPorNombre")
+                         FROM "Documento" d LEFT JOIN "PropuestaAprobacion" a ON a.id = d."aprobacionId" WHERE d."solucionId" = $1 AND d."aprobacionId" IS NOT NULL ORDER BY d."createdAt" DESC LIMIT 1))"#,
+        &[B::T(sol.into())],
+    )
+    .await?;
     if let Some(l) = lead_id {
         let filas = fetch_json(
             &st.pool,
@@ -1932,6 +1981,15 @@ mod tests {
                 }
             }
         }
+        // El estado del módulo de ventas («SENT») no basta: hace falta la versión aprobada y su envío registrado
+        let env = |c: &Value| requeridos_vista(c, "propuesta", "PROPOSAL_SENT").into_iter().find(|x| x["clave"] == "propuesta_comercial").unwrap();
+        assert!(env(&ctx)["ok"] == false && env(&ctx)["detalle"].as_str().unwrap().contains("apruebe"));
+        ctx["propuestaEnvio"] = json!({ "aprobacion": { "version": 1, "valor": 18000000.0, "por": "Dirección" }, "envio": null });
+        assert_eq!(env(&ctx)["detalle"], "Versión 1 aprobada por Dirección por $18.000.000: falta registrar su envío al cliente");
+        ctx["docs"]["propuesta"]["propuesta_comercial"]["version"] = json!(2);
+        assert!(env(&ctx)["ok"] == false && env(&ctx)["detalle"].as_str().unwrap().contains("falta aprobar la versión 2"));
+        ctx["propuestaEnvio"]["envio"] = json!({ "version": 1, "valor": 18000000.0, "fecha": "2026-12-27", "canal": "Correo", "por": "Ana", "aprobo": "Dirección" });
+        assert!(env(&ctx)["ok"] == true && env(&ctx)["detalle"].as_str().unwrap().contains("$18.000.000"));
         let v = requeridos_vista(&ctx, "diagnostico", "DIAGNOSIS");
         assert!(v.iter().all(|x| x["ok"] == true), "diagnóstico debería cumplirse: {v:?}");
         assert!(requeridos_vista(&ctx, "propuesta", "PROPOSAL_SENT").iter().all(|x| x["ok"] == true));

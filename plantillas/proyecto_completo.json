@@ -555,13 +555,14 @@
           "descripcion": "Completar los datos de la ficha que faltan antes de emitir la propuesta: razón social, NIT, representante y contactos.",
           "entregable": "ficha_cliente_completa"
         },
-        {"clave": "borrador_propuesta", "titulo": "Preparar y revisar la propuesta comercial", "tipo": "AGENTE", "area": "Sales & Presales", "backlogType": "DOCUMENTACION", "prioridad": "HIGH", "descripcion": "Redactar la propuesta comercial en el portal, o importar la que ya existe (Word, PDF o PowerPoint), y dejarla revisada por una persona: alcance, cronograma, precio y condiciones.", "entregable": "propuesta_comercial"},
-        {"clave": "enviar_propuesta", "titulo": "Enviar la propuesta al cliente", "tipo": "HUMANA", "area": "Sales & Presales", "backlogType": "TASK", "prioridad": "HIGH", "descripcion": "Enviar al cliente la versión aprobada por dirección y registrar el envío.", "entregable": "propuesta_enviada"}
+        {"clave": "riesgos", "titulo": "Documentar riesgos asociados", "tipo": "AGENTE", "area": "Sales & Presales", "backlogType": "DOCUMENTACION", "prioridad": "HIGH", "descripcion": "Escribir en el portal los riesgos del proyecto que se propone: qué puede pasar, probabilidad, impacto, cómo se previene o se atiende y quién responde.", "entregable": "riesgos_asociados"},
+        {"clave": "borrador_propuesta", "titulo": "Preparar y revisar la propuesta comercial", "tipo": "AGENTE", "area": "Sales & Presales", "backlogType": "DOCUMENTACION", "prioridad": "HIGH", "descripcion": "Redactar la propuesta comercial en el portal, o importar la que ya existe (Word, PDF o PowerPoint), y dejarla revisada por una persona: resumen ejecutivo, contexto y diagnóstico, alcance, infraestructura, arquitectura, cronograma y oferta económica.", "entregable": "propuesta_comercial"}
       ],
       "entregables": [
         "Estimación de esfuerzo y costo",
         "Ficha del cliente completa",
-        "Propuesta comercial", "Propuesta enviada al cliente"
+        "Riesgos asociados",
+        "Propuesta comercial aprobada y enviada al cliente"
       ],
       "puerta": {
         "tipo": "NORMAL",
@@ -618,21 +619,8 @@
             "tipo": "ficha_cliente"
           }
         },
-        {"clave": "propuesta_comercial", "titulo": "Propuesta comercial", "formato": "doc", "verifica": {"tipo": "documento_fase"}, "ayuda": "Escribe la propuesta en el portal, impórtala desde un archivo (Word, PDF o PowerPoint) o pídele un borrador a la IA. Incluye alcance, lo que no se incluye, cronograma, precio, forma de pago y condiciones."},
-        {
-          "clave": "propuesta_enviada",
-          "titulo": "Propuesta enviada al cliente",
-          "ayuda": "La propuesta del lead debe estar enviada, en revisión o aceptada.",
-          "verifica": {
-            "tipo": "propuesta",
-            "estados": [
-              "SENT",
-              "UNDER_REVIEW",
-              "ACCEPTED"
-            ]
-          },
-          "formato": "propuesta"
-        }
+        {"clave": "riesgos_asociados", "titulo": "Riesgos asociados", "formato": "doc", "verifica": {"tipo": "documento_fase"}, "ayuda": "Escribe los riesgos en el portal, impórtalos desde un archivo o pídele un borrador a la IA. De cada riesgo: qué puede pasar, probabilidad, impacto, cómo se previene o se atiende y quién responde."},
+        {"clave": "propuesta_comercial", "titulo": "Propuesta comercial", "formato": "doc", "verifica": {"tipo": "documento_fase"}, "estructura": "## 1. Resumen ejecutivo\n\n## 2. Contexto y diagnóstico inicial\n\n## 3. Alcance de la solución\n\n## 4. Infraestructura de la solución\n\n## 5. Arquitectura y tecnología de la solución\n\n## 6. Cronograma de implementación\n\n## 7. Oferta económica", "ayuda": "Escribe la propuesta en el portal, impórtala desde un archivo o pídele un borrador a la IA. En el mismo documento, un administrador aprueba la versión y su valor, y luego se registra el envío al cliente."}
       ]
     },
     {
@@ -1285,15 +1273,7 @@
           },
           "formato": "doc"
         },
-        {
-          "clave": "acta_aceptacion",
-          "titulo": "Acta de aceptación del cliente",
-          "ayuda": "Marca el entregable como listo y deja el enlace a donde vive (Drive u otro sitio).",
-          "verifica": {
-            "tipo": "manual"
-          },
-          "formato": "enlace"
-        },
+        {"clave": "acta_aceptacion", "titulo": "Acta de aceptación del cliente", "ayuda": "Escribe el acta en el portal, impórtala desde un archivo o pídele un borrador a la IA. Descárgala en Word o PDF para que el cliente la firme.", "verifica": {"tipo": "documento_fase"}, "formato": "doc"},
         {
           "clave": "firmante",
           "titulo": "Quién firma por el cliente identificado",
@@ -1499,15 +1479,7 @@
           },
           "formato": "enlace"
         },
-        {
-          "clave": "acta_cierre",
-          "titulo": "Acta de cierre",
-          "ayuda": "Marca el entregable como listo y deja el enlace a donde vive (Drive u otro sitio).",
-          "verifica": {
-            "tipo": "manual"
-          },
-          "formato": "enlace"
-        },
+        {"clave": "acta_cierre", "titulo": "Acta de cierre", "ayuda": "Escribe el acta en el portal, impórtala desde un archivo o pídele un borrador a la IA. Se descarga en Word o PDF.", "verifica": {"tipo": "documento_fase"}, "formato": "doc"},
         {
           "clave": "lecciones",
           "titulo": "Lecciones aprendidas",
@@ -1757,33 +1729,9 @@
         }
       ],
       "requeridos": [
-        {
-          "clave": "traspaso_soporte",
-          "titulo": "Soporte traspasado con su SLA",
-          "ayuda": "Marca el entregable como listo y deja el enlace al acuerdo de soporte.",
-          "verifica": {
-            "tipo": "manual"
-          },
-          "formato": "enlace"
-        },
-        {
-          "clave": "registro_incidentes",
-          "titulo": "Registro de incidentes como requisitos y pruebas",
-          "ayuda": "Marca el entregable como listo y deja el enlace a donde vive (Drive u otro sitio).",
-          "verifica": {
-            "tipo": "manual"
-          },
-          "formato": "enlace"
-        },
-        {
-          "clave": "solicitudes_cambio",
-          "titulo": "Solicitudes de cambio atendidas",
-          "ayuda": "Marca el entregable como listo y deja el enlace a donde vive (Drive u otro sitio).",
-          "verifica": {
-            "tipo": "manual"
-          },
-          "formato": "enlace"
-        },
+        {"clave": "traspaso_soporte", "titulo": "Soporte traspasado con su SLA", "ayuda": "Escribe el documento en el portal, impórtalo desde un archivo o pídele un borrador a la IA. Se descarga como Word, PDF, HTML o MD.", "verifica": {"tipo": "documento_fase"}, "formato": "doc"},
+        {"clave": "registro_incidentes", "titulo": "Registro de incidentes como requisitos y pruebas", "ayuda": "Escribe el documento en el portal, impórtalo desde un archivo o pídele un borrador a la IA. Se descarga como Word, PDF, HTML o MD.", "verifica": {"tipo": "documento_fase"}, "formato": "doc"},
+        {"clave": "solicitudes_cambio", "titulo": "Solicitudes de cambio atendidas", "ayuda": "Escribe el documento en el portal, impórtalo desde un archivo o pídele un borrador a la IA. Se descarga como Word, PDF, HTML o MD.", "verifica": {"tipo": "documento_fase"}, "formato": "doc"},
         {
           "clave": "retroalimentacion",
           "titulo": "Retroalimentación a las plantillas de preventa",

@@ -85,6 +85,7 @@ async fn propuestas_listar(State(st): State<AppState>, _s: Session, Query(q): Qu
 }
 
 async fn propuesta_crear(State(st): State<AppState>, _s: Session, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    super::fases::exigir_envio_registrado(&st, s(&body, "leadId").as_deref(), None, s(&body, "status").as_deref()).await?;
     let sql = format!(
         r#"WITH p AS (INSERT INTO "Proposal" (id, title, description, status, amount, "leadId", "userId", "sentDate", "createdAt", "updatedAt")
              VALUES ($1, $2, $3, COALESCE($4::"ProposalStatus", 'DRAFT'), $5, $6, $7, {}, NOW(), NOW()) RETURNING *)
@@ -129,6 +130,8 @@ async fn propuesta_actualizar(State(st): State<AppState>, sesion: Session, Path(
         ApiError::internal("Error al actualizar")
     };
     let previo = fetch_text_opt(&st.pool, r#"SELECT status::text FROM "Proposal" WHERE id = $1"#, &[B::T(id.clone())]).await.map_err(fallo)?;
+    let lead_previo = fetch_text_opt(&st.pool, r#"SELECT "leadId" FROM "Proposal" WHERE id = $1 AND "leadId" IS NOT NULL"#, &[B::T(id.clone())]).await.map_err(fallo)?;
+    super::fases::exigir_envio_registrado(&st, s_o_nulo(&body, "leadId").or(lead_previo).as_deref(), previo.as_deref(), s(&body, "status").as_deref()).await?;
     let mut up = Upd::new(&id);
     if let Some(v) = s(&body, "title") {
         up.set("title", B::T(v));

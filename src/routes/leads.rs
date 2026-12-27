@@ -507,6 +507,7 @@ async fn propuesta_guardar(
     )
     .await?;
 
+    super::fases::exigir_envio_registrado(&st, Some(&id), existente.as_ref().and_then(|e| e["status"].as_str()), estado_body.as_deref()).await?;
     let propuesta_id = if let Some(ex) = existente {
         let pid = ex["id"].as_str().unwrap_or_default().to_string();
         let estado = estado_body.unwrap_or_else(|| ex["status"].as_str().unwrap_or("DRAFT").to_string());
@@ -548,12 +549,14 @@ async fn propuesta_estado(
     let Some(pid) = fetch_text_opt(
         &st.pool,
         r#"SELECT id FROM "Proposal" WHERE "leadId" = $1 ORDER BY ctid LIMIT 1"#,
-        &[B::T(id)],
+        &[B::T(id.clone())],
     )
     .await?
     else {
         return Err(ApiError::not_found("Not found"));
     };
+    let previo = fetch_text_opt(&st.pool, r#"SELECT status::text FROM "Proposal" WHERE id = $1"#, &[B::T(pid.clone())]).await?;
+    super::fases::exigir_envio_registrado(&st, Some(&id), previo.as_deref(), s_no_vacio(&body, "status").as_deref()).await?;
 
     let mut sets = vec![r#""updatedAt" = NOW()"#.to_string()];
     let mut binds = vec![B::T(pid.clone())];

@@ -102,7 +102,7 @@ fn contenido_hub(raw: &str) -> String {
 }
 
 /// `n.toLocaleString('es-CO')`: miles con punto, decimales con coma.
-fn miles_es(n: f64) -> String {
+pub(super) fn miles_es(n: f64) -> String {
     let negativo = n < 0.0;
     let n = n.abs();
     let entero = n.trunc() as u64;
