@@ -610,7 +610,7 @@
           "verifica": {
             "tipo": "documento_fase"
           },
-          "ayuda": "Escribe el documento en el portal (o pídele un borrador a la IA). Se descarga como Word, PDF, HTML o MD."
+          "ayuda": "Escribe el documento en el portal, impórtalo o pídele un borrador a la IA. El botón «Costos» calcula horas, gastos y precio con las tarifas guardadas y pone la tabla en el documento."
         },
         {
           "clave": "ficha_cliente_completa",

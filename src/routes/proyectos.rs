@@ -63,6 +63,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}/revision/responder", post(documentos::revision::responder))
         .route("/api/proyectos/{id}/documentos/{fase}/{clave}/revision/conversar", post(documentos::revision::conversar))
         .route("/api/proyectos/{id}/estilo", get(estilo::obtener).put(estilo::guardar))
+        .route("/api/proyectos/tarifas-costo", axum::routing::put(costos::guardar_tarifas))
+        .route("/api/proyectos/{id}/costos", get(costos::obtener).put(costos::guardar))
+        .route("/api/proyectos/{id}/costos/proponer", post(costos::proponer))
         .route("/api/proyectos/{id}/probador", get(probador::obtener).post(probador::probar))
         .route("/api/proyectos/{id}/probador/corregir", post(probador::corregir))
         .route("/api/proyectos/{id}/videos", get(video::listar).post(video::crear))
@@ -228,6 +231,7 @@ async fn sesion_visible(st: &AppState, solucion_id: &str, sesion_id: &str, u: &U
 
 mod documentos;
 mod estilo;
+mod costos;
 mod probador;
 mod video;
 
