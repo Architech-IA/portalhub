@@ -537,12 +537,12 @@
       "actividades": [
         {
           "clave": "estimacion",
-          "titulo": "Estimar esfuerzo, riesgos y costo",
+          "titulo": "Estimar esfuerzo y costo",
           "tipo": "AGENTE",
           "area": "Sales & Presales",
           "backlogType": "DOCUMENTACION",
           "prioridad": "HIGH",
-          "descripcion": "Estimación por cada parte del alcance, riesgos principales, supuestos y rango de costo, apoyada en el acta y en la demo.",
+          "descripcion": "Horas por cada parte del alcance, gastos, supuestos y costo, con apoyo del acta y la demo. Los riesgos van en «Documentar riesgos asociados».",
           "entregable": "estimacion"
         },
         {
